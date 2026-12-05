@@ -1,4 +1,4 @@
 ---
 # Environment-level override of the nginx role default (roles/nginx/defaults: 1.0.0).
 # Kept here to demonstrate that inventory data beats role defaults.
-lab_app_version: "1.0.1"
+lab_app_version: "1.0.2"
