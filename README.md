@@ -71,16 +71,37 @@ Expected: both hosts return `SUCCESS` / `"ping": "pong"`.
 - **Docker Desktop networking.** Published ports are reachable from the Ubuntu
   distro on `127.0.0.1`, which is why the inventory uses it.
 
+### Templates, validation, and handlers
+
+`playbooks/nginx.yml` installs Nginx and renders two Jinja2 templates from
+`playbooks/templates/`:
+
+- `lab-site.conf.j2` — the vhost, including the app version as a response header
+- `index.html.j2` — the visible page (hostname, environment, version)
+
+Values come from `inventory/group_vars/web.yml` (environment, version) and
+`inventory/host_vars/<node>.yml` (site name, accent colour, published port).
+
+Configuration tasks notify the `nginx configuration changed` topic. Two handlers
+run in order:
+
+1. `nginx -t` — validate the assembled configuration.
+2. `nginx -s reload` — only if validation succeeded.
+
+Containers do not run systemd, so Nginx is started with `nginx` (guarded by
+`pgrep`) and reloaded with `nginx -s reload`; `systemctl` would not work. If the
+new configuration is invalid, the running Nginx keeps serving the old one.
+
 ## Status
 
 - [x] WSL2 control node with Ansible
 - [x] Two Docker-managed Linux nodes over SSH
 - [x] Inventory and Ansible connectivity
 - [x] Baseline playbook and variables
-- [ ] Handlers and templates
+- [x] Handlers and templates
 - [ ] Roles
-- [ ] User and permission management
-- [ ] Nginx deployment
+- [x] User and permission management
+- [x] Nginx deployment
 - [ ] Linux hardening
 - [ ] Docker management with Ansible
 - [ ] Idempotency evidence and full documentation

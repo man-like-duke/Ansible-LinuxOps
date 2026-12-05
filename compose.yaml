@@ -19,6 +19,7 @@ services:
     hostname: linux-node-1
     ports:
       - "2221:22"
+      - "8081:80"
 
   linux-node-2:
     <<: *node
@@ -26,6 +27,7 @@ services:
     hostname: linux-node-2
     ports:
       - "2222:22"
+      - "8082:80"
 
 networks:
   lab:

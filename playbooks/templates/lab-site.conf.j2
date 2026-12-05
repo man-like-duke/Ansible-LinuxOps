@@ -1,0 +1,26 @@
+server {
+    listen {{ lab_http_port }} default_server;
+    listen [::]:{{ lab_http_port }} default_server;
+
+    server_name _;
+    root {{ lab_site_root }};
+    index index.html;
+
+    access_log /var/log/nginx/lab-access.log;
+    error_log  /var/log/nginx/lab-error.log;
+
+    # Version is intentionally part of the configuration: changing it is a real
+    # config change, so a reload is genuinely required (not just cosmetic).
+    add_header X-Lab-Version "{{ lab_app_version }}" always;
+    add_header X-Lab-Environment "{{ lab_environment }}" always;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+}
