@@ -1,0 +1,8 @@
+# Local machine file. It holds your PUBLIC key (safe), but it is machine-specific,
+# so it stays out of version control. Copy .env.example and paste your key.
+.env
+
+# Ansible local artefacts
+*.retry
+.vault_pass
+ansible.log

@@ -1,0 +1,32 @@
+name: ansible-linux-lab
+
+x-node: &node
+  build:
+    context: ./docker
+    args:
+      SSH_PUBKEY: ${SSH_PUBKEY:?Set SSH_PUBKEY in .env to your public key line}
+  image: ansible-linux-lab/node:1.0
+  restart: unless-stopped
+  mem_limit: 256m
+  cpus: 0.50
+  networks:
+    - lab
+
+services:
+  linux-node-1:
+    <<: *node
+    container_name: linux-node-1
+    hostname: linux-node-1
+    ports:
+      - "2221:22"
+
+  linux-node-2:
+    <<: *node
+    container_name: linux-node-2
+    hostname: linux-node-2
+    ports:
+      - "2222:22"
+
+networks:
+  lab:
+    name: ansible-linux-lab
