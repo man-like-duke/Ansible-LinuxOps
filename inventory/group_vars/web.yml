@@ -1,0 +1,18 @@
+---
+# Variables for every host in the `web` group.
+# Kept next to the inventory so Ansible loads them automatically.
+
+baseline_packages:
+  - curl
+  - htop
+  - tree
+  - vim
+
+lab_group: labteam
+lab_user: labuser
+lab_user_shell: /bin/bash
+
+lab_dirs:
+  - /opt/lab
+  - /opt/lab/scripts
+  - /opt/lab/data

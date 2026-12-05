@@ -76,7 +76,7 @@ Expected: both hosts return `SUCCESS` / `"ping": "pong"`.
 - [x] WSL2 control node with Ansible
 - [x] Two Docker-managed Linux nodes over SSH
 - [x] Inventory and Ansible connectivity
-- [ ] Baseline playbook and variables
+- [x] Baseline playbook and variables
 - [ ] Handlers and templates
 - [ ] Roles
 - [ ] User and permission management
