@@ -1,593 +1,404 @@
-# Ansible Linux Lab
+# Ansible Linux Administration Lab
 
-A hands-on Linux administration and Ansible lab that runs on **WSL2 + Docker**,
-with no virtual machines. Built to practise real infrastructure workflows on an
-8 GB laptop.
+A hands-on Linux and Ansible lab built on Windows 11, WSL2, and Docker Desktop.
+Two Ubuntu 24.04 containers are configured over SSH by Ansible, while a separate
+Nginx workload is managed through the Docker API with `community.docker`. The
+project covers inventory and variables, role-based playbooks, Jinja2 templates,
+handlers, Linux and SSH hardening, idempotent convergence, and controlled
+drift/failure recovery.
+
+It is intentionally a local lab. It demonstrates practical configuration
+management and two different Ansible management patterns; it is not a
+production platform, a Kubernetes replacement, or a high-availability design.
+
+## What This Project Demonstrates
+
+- Linux administration on Ubuntu 24.04: packages, users, groups, directories,
+  ownership, and file modes.
+- SSH administration and hardening: key-only authentication, restricted users,
+  sudo separation, validated sshd configuration, and enforced file permissions.
+- Ansible inventory, `group_vars`, `host_vars`, playbooks, and reusable roles.
+- Jinja2 templates for an Nginx virtual host and a rendered page.
+- Handler-driven validation and reload, including safe handling of invalid
+  Nginx configuration.
+- Declarative Docker management through `community.docker`: network, pinned
+  image, container, health checks, and low-privilege runtime settings.
+- Idempotent configuration: repeated `site.yml` and `docker.yml` runs converge
+  to `changed=0`.
+- Controlled drift and failure testing across files, configuration, processes,
+  containers, and Docker networks.
+- Honest operational limits: no systemd, no continuous supervisor, no
+  monitoring stack, and no automatic self-healing.
 
 ## Architecture
 
-```
-Windows 11
-├── Docker Desktop (WSL2 backend)
-│   ├── linux-node-1   Ubuntu 24.04 + sshd + nginx   :2221 -> 22, :8081 -> 80
-│   ├── linux-node-2   Ubuntu 24.04 + sshd + nginx   :2222 -> 22, :8082 -> 80
-│   └── ansible-managed-nginx   nginx:1.31.10-alpine :8080 -> 80
+```text
+Windows 11 Pro
 │
-└── WSL2 Ubuntu 26.04  (Ansible control node)
-    ├── SSH (key-based) -> 127.0.0.1:2221 / 127.0.0.1:2222
-    └── Docker API (unix:///var/run/docker.sock) -> Docker Desktop
+├── Docker Desktop (WSL2 backend)
+│   ├── linux-node-1        Ubuntu 24.04 · sshd PID 1 · nginx 1.24
+│   │   ├── SSH  22 -> host 2221
+│   │   └── HTTP 80 -> host 8081
+│   ├── linux-node-2        Ubuntu 24.04 · sshd PID 1 · nginx 1.24
+│   │   ├── SSH  22 -> host 2222
+│   │   └── HTTP 80 -> host 8082
+│   └── ansible-managed-nginx   nginx:1.31.10-alpine
+│       └── HTTP 80 -> host 8080
+│
+└── WSL2 Ubuntu 26.04.1 LTS
+    └── Ansible control node (ansible-core 2.20.1)
+        ├── SSH (key-based) -> 127.0.0.1:2221 / 127.0.0.1:2222
+        └── Docker API (unix:///var/run/docker.sock) -> Docker Desktop
 ```
 
-Ansible is agentless: for the Linux nodes, the control node connects over SSH
-and runs Python modules on the targets. The containers are managed nodes, not
-VMs.
+There are two distinct management paths. They deliberately do not share an
+inventory or a transport.
 
-Two management models coexist. `linux-node-1` and `linux-node-2` are configured
-over SSH by `playbooks/site.yml`. `ansible-managed-nginx` is not an SSH target
-and is not in the `web` inventory: its network, image, and container are
-declared in Ansible and applied through the Docker API by
-`playbooks/docker.yml`.
+### SSH-managed Linux nodes
 
-## Layout
+`linux-node-1` and `linux-node-2` are the `web` inventory group. They are real
+SSH targets running `sshd` as PID 1. `playbooks/site.yml` connects with the
+`ansible` user and a key, escalates with sudo, and applies three roles:
 
-```
-.
-├── ansible.cfg              # inventory/roles paths, SSH behaviour
-├── compose.yaml             # existing two-node target stack (unchanged)
-├── docker/                  # image for the SSH target nodes
-│   ├── Dockerfile           # ubuntu:24.04 + openssh-server + python3 + sudo
-│   └── entrypoint.sh        # unique host keys, sshd in foreground
-├── inventory/
-│   ├── hosts.yml            # group `web`, connection variables
-│   ├── group_vars/web.yml   # environment overrides
-│   └── host_vars/           # per-node site name, colour, published port
-├── playbooks/
-│   ├── site.yml             # base -> hardening -> nginx over SSH
-│   └── docker.yml           # separate Docker-API workload (Stage 8)
-├── roles/
-│   ├── base/                # packages, group, user, sudo, directories
-│   ├── hardening/           # SSH, accounts, sudo, file permissions
-│   ├── nginx/               # installation, templates, validation, reload
-│   └── docker_management/   # network, pinned image, container via API
-├── scripts/
-│   ├── audit-linux.sh       # read-only audit (before/after)
-│   └── verify-stage7.sh     # focused post-hardening evidence
-└── .env                     # local public key (gitignored)
+```text
+base -> hardening -> nginx
 ```
 
-## Prerequisites
+Ansible manages their packages, users, sudo policy, directories, SSH
+configuration, and Nginx deployment.
 
-- Windows 11 with WSL2 and Docker Desktop (WSL integration enabled for Ubuntu)
-- Ansible installed in the WSL Ubuntu distro
-- An SSH key pair on the control node
-- Python Docker SDK (`python3-docker`) and the `community.docker` collection
-  for the Docker API workload
+### Docker API-managed workload
 
-## Quick start
+`ansible-managed-nginx` is **not** an SSH target and is **not** in the `web`
+inventory. It is a disposable workload whose network, image, and container are
+declared in `playbooks/docker.yml`. That playbook targets `localhost` with
+`connection: local` and talks to the Docker Engine over
+`unix:///var/run/docker.sock`.
 
-```bash
-# 1. One-time: create a lab key (no passphrase; lab use only)
-ssh-keygen -t ed25519 -C ansible-linux-lab -f ~/.ssh/lab_ed25519
+It has no SSH service, no users, no host-level hardening role, and no persistent
+volume. It is managed as a Docker resource, not as a Linux node.
 
-# 2. Put the PUBLIC key in .env
-cp .env.example .env
-$EDITOR .env        # SSH_PUBKEY=ssh-ed25519 AAAA... ansible-linux-lab
+| Path | Target | Playbook | Transport | Managed state |
+|---|---|---|---|---|
+| SSH-managed Linux nodes | `linux-node-1`, `linux-node-2` | `playbooks/site.yml` | SSH | packages, users, sudo, directories, SSH hardening, Nginx |
+| Docker API-managed workload | `ansible-managed-nginx` | `playbooks/docker.yml` | Docker Engine API | network, image, container |
 
-# 3. Build and start the two nodes
-docker compose up -d --build
-
-# 4. Verify connectivity
-ansible -m ping all
-
-# 5. Optional: manage the disposable Docker workload through the API
-ansible-playbook playbooks/docker.yml
-```
-
-Expected: both hosts return `SUCCESS` / `"ping": "pong"`, and the Docker
-playbook reports the managed container as healthy on port 8080.
-
-## Design notes
-
-- **No systemd in the containers.** `sshd` runs as PID 1. Service management
-  that relies on `systemd`/`service` will not work; later roles validate and
-  reload services explicitly instead of pretending containers are VMs.
-- **Disposable nodes.** Host keys are regenerated on every container start, so
-  `host_key_checking` is disabled in `ansible.cfg`. In production this would be
-  replaced with managed `known_hosts`.
-- **Bootstrap user.** The image creates `ansible` with key-only SSH and
-  passwordless sudo so automation can connect. Additional users and permission
-  changes are applied by Ansible itself.
-- **Docker Desktop networking.** Published ports are reachable from the Ubuntu
-  distro on `127.0.0.1`, which is why the inventory uses it.
-
-### Templates, validation, and handlers
-
-`roles/nginx` installs Nginx and renders two Jinja2 templates from
-`roles/nginx/templates/`:
-
-- `lab-site.conf.j2` — the vhost, including the app version as a response header
-- `index.html.j2` — the visible page (hostname, environment, version)
-
-Values come from `inventory/group_vars/web.yml` (environment, version) and
-`inventory/host_vars/<node>.yml` (site name, accent colour, published port).
-
-Configuration tasks notify the `nginx configuration changed` topic. Two handlers
-run in order:
-
-1. `nginx -t` — validate the assembled configuration.
-2. `nginx -s reload` — only if validation succeeded.
-
-Containers do not run systemd, so Nginx is started with `nginx` (guarded by
-`pgrep`) and reloaded with `nginx -s reload`; `systemctl` would not work. If the
-new configuration is invalid, the running Nginx keeps serving the old one.
-
-### Roles
-
-`playbooks/site.yml` applies three roles in order:
-
-- `base` — packages, `labteam` group, `labuser`, passwordless sudo for the
-  automation account, and the `/opt/lab` directories with owner/mode.
-- `hardening` — SSH drop-in policy, account/sudo tightening, and sensitive file
-  modes. It runs after `base` because the accounts and sudoers rule must exist,
-  and before `nginx` so the application is deployed on a hardened host. Its SSH
-  handler is flushed inside the role, so a failed validation stops the play
-  before Nginx is touched.
-- `nginx` — installation, templated vhost and page, default-site removal,
-  validation, and handler-driven reload.
-
-The Stage 8 role is intentionally not in that list. `playbooks/docker.yml`
-targets `localhost` with `connection: local` and applies `docker_management`
-against the Docker API; it never runs against the `web` inventory.
-
-Each role's `defaults/` holds overridable knobs; its `vars/` holds internal
-constants (file paths, the sudoers rule, the sshd drop-in path) that inventory
-data should not override. HTTP verification lives in
-`roles/nginx/tasks/verify.yml`, runs on the control node, and is reached only
-after `meta: flush_handlers`.
-
-### Linux hardening
-
-`roles/hardening` owns `/etc/ssh/sshd_config.d/10-lab.conf` as a Jinja2
-template. It does not replace `/etc/ssh/sshd_config`; it manages a drop-in and
-uses `sshd -T` to prove the effective result. The template task validates the
-candidate with `sshd -t -f %s` before moving it into place. On a change, the
-handler runs `sshd -t` against the assembled configuration and then
-`kill -HUP 1`; PID 1 is `sshd` in this container, so `systemctl` is not
-available or appropriate.
-
-#### Before / after evidence
-
-| Control | Before | After | Verified with |
-|---|---|---|---|
-| Root SSH login | `permitrootlogin no` | `no` enforced by the role | `sshd -T` |
-| Password authentication | `passwordauthentication no` | `no` + `authenticationmethods publickey` | `sshd -T` |
-| Allowed SSH users | `allowusers ansible` | `allowusers ansible` | `sshd -T` |
-| `MaxAuthTries` | 6 | 3 | `sshd -T` |
-| `LoginGraceTime` | 120 | 30 | `sshd -T` |
-| `ClientAliveInterval` / `CountMax` | 0 / 3 | 300 / 2 | `sshd -T` |
-| TCP forwarding | `allowtcpforwarding yes` | `no` | `sshd -T` |
-| Agent forwarding | `allowagentforwarding yes` | `no` | `sshd -T` |
-| X11 / empty passwords | `no` / `no` | `no` / `no` | `sshd -T` |
-| Sudo group members | `ubuntu,ansible` | empty | `getent group sudo`, `id` |
-| Automation sudo | `%sudo` plus NOPASSWD drop-in | NOPASSWD drop-in only | `sudo -u ansible sudo -n true` |
-| `labuser` sudo | none | none | `sudo -u labuser sudo -n true` → denied |
-| `/etc/sudoers.d` | `0755 root:root` | `0750 root:root` | `stat` |
-| SSH/sudo/account files | 0644 / 0440 / 0640 / 0600 | enforced | `stat` |
-| Listening sockets | 22, 80, Docker DNS | 22, 80, Docker DNS | `ss -lntup` |
-| Installed packages | 162 installed, 102 manual | unchanged; nothing removed | `apt-mark showmanual` |
-| Ansible SSH | ping OK | ping OK after reload | fresh `ansible -m ping` |
-| Nginx | 200, v1.0.2 | 200, v1.0.2 | `curl`, `ansible.builtin.uri` |
-
-The `ansible` account keeps its explicit `NOPASSWD` rule in
-`/etc/sudoers.d/ansible`; it was removed from the broad `%sudo` group so the
-validated drop-in is the single source of sudo privilege. The unused `ubuntu`
-account is not deleted, but it is removed from every supplementary group
-(including `sudo`). `labuser` remains outside `sudo` entirely.
-
-#### Validation and idempotency
-
-The role validates with `sshd -t` and `visudo -cf`, inspects with `sshd -T`,
-and asserts the effective values rather than trusting the template. After the
-SSH reload, a fresh SSH connection and `ansible -m ping` both succeed. Two
-consecutive `ansible-playbook playbooks/site.yml` runs report:
-
-```
-linux-node-1 : ok=43 changed=0 unreachable=0 failed=0 skipped=1
-linux-node-2 : ok=43 changed=0 unreachable=0 failed=0 skipped=1
-```
-
-The skipped task is the guarded Nginx start (already running). The first
-hardening application changed five resources per node (drop-in,
-`/etc/sudoers.d` mode, `ubuntu` group removal, `ansible` group removal, sshd
-reload); every later run is `changed=0`. Two verification-only issues were
-found and fixed during the first application: a misplaced `when:` and an
-unreliable `sudo -l -U` return code. Neither affected the applied security
-state; the final check uses `sudo -u labuser sudo -n true` to test the actual
-capability.
-
-#### Package surface and excluded controls
-
-The image has 162 installed packages, 102 marked manual. The manual set is
-inflated by the Ubuntu base image; project-intentional packages are `curl`,
-`htop`, `tree`, `vim` (base role), `nginx` (nginx role), and `openssh-server`,
-`python3`, `sudo`, `iproute2`, `procps`, `ca-certificates` (image). No package
-was removed: package minimization belongs in the image build (smaller base,
-`--no-install-recommends`, explicit package list), not in destructive runtime
-cleanup.
-
-The following controls are deliberately **not** implemented in the containers:
-
-| Control | What it normally does | Why not here | Where it belongs |
-|---|---|---|---|
-| Kernel `sysctl` hardening | Restricts network/IPC/kernel attack surface | The container shares the host kernel; most knobs are namespaced or read-only, and changes affect the host | Host/VM provisioning or Kubernetes pod security |
-| UFW / iptables / firewalld | Host-level packet filtering | Docker publishes ports at the host layer; container rules do not control host exposure and can conflict with Docker | Docker host, cloud security group, or network policy |
-| fail2ban | Bans hosts after failed authentication | Key-only auth for a single account, no public SSH exposure, and no systemd/journald for log-driven banning | Internet-facing host with a real SSH service |
-| systemd hardening | `PrivateTmp`, `NoNewPrivileges`, sandboxing | No systemd in these containers; PID 1 is `sshd` | Real systemd host |
-| auditd | Kernel-level audit trail | No auditd/systemd; kernel audit is host-scoped | Real host or compliance environment |
-| SELinux / AppArmor | Mandatory access control | Not enabled in these containers | Host with a MAC policy |
-
-## Docker management with Ansible (Stage 8)
-
-### Objective
-
-Stage 8 adds a second management model: Ansible configures the Docker engine
-through the Docker API. It is deliberately separate from the SSH-managed Linux
-nodes and does not change their architecture, hardening, users, or Nginx.
-
-### Docker API architecture
-
-```
-SSH model:
-Ansible -> SSH -> linux-node-1 / linux-node-2
-        -> Linux configuration -> nginx + users + permissions + hardening
-
-Docker API model:
-Ansible -> unix:///var/run/docker.sock -> Docker Desktop engine
-        -> ansible-managed-nginx
-```
-
-`ansible-managed-nginx` is not a managed Linux node. It has no SSH service, no
-inventory entry, no users, and no host-level hardening role. It is one
-disposable container whose lifecycle is described in Ansible tasks. The
-existing node stack still uses `compose.yaml` and remains unchanged.
-
-### community.docker dependency
-
-| Component | Version | Notes |
-|---|---|---|
-| `ansible-core` | 2.20.1 | Ansible control node in WSL2 |
-| `community.docker` | 5.0.4 | installed collection |
-| Python Docker SDK | 7.1.0 (`python3-docker 7.1.0-2ubuntu1`) | required by the Docker modules |
-| `requests` | 2.32.5 | SDK dependency |
-| Docker Engine | 29.2.1 (API 1.53) | Docker Desktop |
-| Connection | `unix:///var/run/docker.sock` | Docker Desktop WSL integration socket |
-
-The Python SDK was installed from the distro package because `pip` is not
-installed on the control node:
-
-```bash
-sudo apt-get install -y python3-docker
-```
-
-The socket is not assumed blindly. Every module receives the explicit
-`docker_host` value, and the role starts with
-`community.docker.docker_host_info`; if the API or SDK is unavailable, the play
-fails before touching resources. No Docker Engine or additional daemon was
-installed inside WSL, and no Docker Desktop configuration was changed.
-
-The project's `docker/` directory shadows `import docker` when Python runs from
-the repository root. SDK checks are therefore run from a neutral directory;
-Ansible modules execute from their own temporary module directory, so the role
-itself is unaffected.
-
-### Managed resources
-
-| Resource | Name | Module | Purpose |
-|---|---|---|---|
-| Network | `ansible-lab-net` | `community.docker.docker_network` | dedicated bridge network |
-| Image | `nginx:1.31.10-alpine` | `community.docker.docker_image` | pinned upstream image |
-| Container | `ansible-managed-nginx` | `community.docker.docker_container` | disposable web workload |
-
-No volume is created: the workload serves the image's static page and has no
-persistent state. No Docker Compose file is used for Stage 8.
-
-### Image choice
-
-`nginx:1.31.10-alpine` is a specific patch release on Alpine. The tag is
-explicit and is not `latest`. Mutable tags make a deployment non-reproducible:
-the same playbook can silently deploy different bytes, and a rollback cannot
-identify what previously ran. Pinning a version makes the intent reviewable.
-
-This lab pins a tag rather than a digest. A stricter production policy would
-use the digest form; the digest observed for this tag was
-`sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae`.
-The tag-to-digest mapping can still change if the publisher republishes the
-tag, which is why digest pinning is stronger.
-
-### Container configuration
-
-| Setting | Value |
+| Host endpoint | Purpose |
 |---|---|
-| Name | `ansible-managed-nginx` |
-| Image | `nginx:1.31.10-alpine` |
-| Restart policy | `unless-stopped` |
-| Published port | `8080` -> container `80/tcp` |
-| Network | `ansible-lab-net` (bridge) |
-| Health check | local HTTP request inside the container |
-| Privileged | `false` |
-| Host networking | no (`NetworkMode=ansible-lab-net`) |
-| Docker socket mount | no |
-| Host filesystem mounts | none (`Mounts` is empty) |
-| Capabilities | drop `ALL`; add `CHOWN`, `KILL`, `NET_BIND_SERVICE`, `SETGID`, `SETUID` |
-| Security option | `no-new-privileges:true` |
+| `127.0.0.1:2221` / `127.0.0.1:2222` | SSH to the two Linux nodes |
+| `127.0.0.1:8081` / `127.0.0.1:8082` | Nginx pages on the two Linux nodes |
+| `127.0.0.1:8080` | Docker API-managed Nginx workload |
 
-Labels written to the network and container:
+The node Nginx configuration also exposes `/healthz`, which returns `ok`.
 
-- `com.ansible.managed=true`
-- `com.ansible.role=docker_management`
-- `com.ansible.stage=8`
-- `com.ansible.workload=ansible-managed-nginx`
+## Technology Stack
 
-The official `nginx:alpine` image is **not fully rootless**. The master process
-runs as root inside the container so it can bind port 80 and drop its workers;
-the worker processes run as UID 101 (`nginx`). Docker Desktop's `docker top`
-may resolve UID 101 to a host-side username such as `statd` from the VM's
-passwd file; that is a display artifact, not the container user. A fully
-rootless design would need a non-root image, a custom configuration, and an
-unprivileged listening port, which is outside this stage.
-
-### Health check
-
-The container health check is:
-
-```text
-wget -q -O /dev/null http://127.0.0.1:80/ || exit 1
-```
-
-It runs every 10 seconds with a 3-second timeout, 3 retries, and a 5-second
-start period. `wget` is provided by BusyBox in the Alpine image. This verifies
-that nginx answers an HTTP request from inside the container, not merely that a
-process exists. Verification reads `.State.Health.Status` through
-`community.docker.docker_container_info` and requires `healthy`; the Docker
-health log recorded exit code 0 for every check.
-
-### Verification
-
-`roles/docker_management/tasks/verify.yml` checks:
-
-- the `ansible-lab-net` network exists and uses the bridge driver;
-- the `nginx:1.31.10-alpine` image exists;
-- the container exists, is running, and uses the expected image;
-- the restart policy is `unless-stopped`;
-- only `8080:80` is published and the expected network is attached;
-- Docker reports the container as `healthy`;
-- the ownership labels are present;
-- `Privileged=false`, `CapDrop=[ALL]`, the exact capability allow-list, and
-  `no-new-privileges` are in effect;
-- there are no bind mounts and no Docker socket mount;
-- HTTP `127.0.0.1:8080` returns 200 with the expected Nginx page;
-- `linux-node-1` and `linux-node-2` containers are still running;
-- HTTP `127.0.0.1:8081` and `127.0.0.1:8082` still return 200.
-
-`ansible -m ping all` is also run after the playbook to prove the SSH path is
-still healthy. All checks are read-only inspections; they do not replace the
-Stage 7 hardening verification.
-
-### Idempotency results
-
-First run after teardown:
-
-```text
-localhost : ok=18 changed=3 unreachable=0 failed=0 skipped=4
-```
-
-The three changes were the network, the image pull, and the container. The
-immediately following run:
-
-```text
-localhost : ok=17 changed=0 unreachable=0 failed=0 skipped=4
-```
-
-No `changed_when: false` is used to hide Docker changes; only read-only
-inspection tasks are marked unchanged. Tightening the capability and
-`no-new-privileges` settings later recreated the container once (`changed=1`),
-and the next run returned to `changed=0`.
-
-### Recovery after manual container stop
-
-```text
-docker stop ansible-managed-nginx
-# Status=exited, Running=false, HTTP 8080 -> no response
-
-ansible-playbook playbooks/docker.yml
-# changed=1, Status=running, Health=healthy, HTTP 8080 -> 200
-```
-
-Ansible started the existing stopped container; the container ID was unchanged,
-so it did not need to recreate it. `linux-node-1`/`linux-node-2` stayed running
-and 8081/8082 stayed at 200 throughout.
-
-### Ansible + community.docker vs Docker Compose
-
-| | Docker Compose | Ansible + community.docker |
+| Technology | Version or detail | Purpose |
 |---|---|---|
-| Focus | an application/service stack | individual Docker resources inside a broader configuration workflow |
-| Desired state | `compose.yaml` | Ansible tasks and variables |
-| Engine access | Compose CLI talks to the Docker API | Ansible modules talk to the Docker API |
-| Strengths | concise local app lifecycle, service relationships, one command | inventory, variables, templating, cross-host orchestration, integration with SSH-managed hosts, explicit lifecycle state |
-| Trade-offs | limited to the Compose model; not general configuration management | more verbose for one app stack; requires the collection and Python SDK |
+| Windows 11 Pro | 8 GB local machine | Host operating system |
+| Docker Desktop | Docker Engine 29.2.1, API 1.53 | Linux containers and Docker Engine |
+| WSL2 Ubuntu | 26.04.1 LTS | Ansible control node |
+| Ansible | `ansible-core` 2.20.1 | Configuration management |
+| Ubuntu | 24.04 | Linux target nodes |
+| OpenSSH | 9.6p1 on the targets | Remote administration |
+| Nginx | 1.24.0 on the nodes; `nginx:1.31.10-alpine` workload | Web workload |
+| Jinja2 | Bundled with Ansible | Configuration and page templating |
+| `community.docker` | 5.0.4 | Docker API management |
+| Python Docker SDK | 7.1.0 (`python3-docker`); `requests` 2.32.5 | Docker module dependency |
+| Docker Compose | `compose.yaml` | Two-node target stack |
+| Git | One focused commit per stage | Version control and history |
 
-Neither approach universally replaces the other. Compose is a good fit for a
-self-contained application stack on one Docker engine. Ansible is a good fit
-when Docker resources are one part of a larger multi-host configuration
-workflow, or when Docker resources must share inventory, variables,
-verification, and lifecycle controls with non-Docker hosts. This stage uses
-`community.docker` because the objective is to demonstrate Ansible managing the
-Docker API. The existing `compose.yaml` node stack is intentionally left alone.
+Versions are listed where they are useful for reproducing or reviewing the lab.
+The project does not pin every transitive dependency in this document.
 
-### Cleanup and lifecycle
+## Repository Structure
 
-`docker_management_state` defaults to `present`. Explicit teardown is:
-
-```bash
-ansible-playbook playbooks/docker.yml -e docker_management_state=absent
+```text
+ansible-linux-lab/
+├── ansible.cfg                 # inventory/roles paths, SSH and pipelining settings
+├── compose.yaml                # two-node Ubuntu target stack
+├── .env.example                # public-key placeholder for local .env
+├── docker/
+│   ├── Dockerfile              # ubuntu:24.04 + openssh-server + python3 + sudo
+│   └── entrypoint.sh           # generates host keys, runs sshd in the foreground
+├── inventory/
+│   ├── hosts.yml               # group `web`, connection variables
+│   ├── group_vars/
+│   │   └── web.yml             # environment-level app version
+│   └── host_vars/
+│       ├── linux-node-1.yml    # site name, accent, published port
+│       └── linux-node-2.yml
+├── playbooks/
+│   ├── site.yml                # base -> hardening -> nginx over SSH
+│   └── docker.yml              # Docker API workload, localhost only
+├── roles/
+│   ├── base/                   # packages, group, user, sudo, directories
+│   ├── hardening/              # SSH, accounts, sudo, file permissions
+│   ├── nginx/                  # install, templates, validation, reload, HTTP checks
+│   └── docker_management/      # network, pinned image, container, health checks
+├── scripts/
+│   ├── audit-linux.sh          # read-only Linux baseline audit
+│   └── verify-stage7.sh        # read-only hardening evidence
+└── README.md
 ```
 
-The role removes, in order, the container, the network, and — because
-`docker_management_remove_image_on_cleanup` defaults to `true` — the pinned
-image. It never targets `linux-node-1` or `linux-node-2`. Set
-`docker_management_remove_image_on_cleanup: false` to keep the image as a pull
-cache.
+`.env` is a local, gitignored file created from `.env.example`. It holds only the
+control node's **public** key. The private key stays in `~/.ssh/` on the control
+node and is never committed.
 
-The cleanup test reported `changed=3`; afterwards the Stage 8 container,
-network, and image were gone, while both node containers stayed up, 8081/8082
-returned 200, and SSH ping succeeded. A later `present` run recreated the
-workload (`changed=3`), and the following run was `changed=0`.
+## Stage History
 
-### Security considerations
+| Stage | Focus | Outcome |
+|---|---|---|
+| 1 | Control node | WSL2 Ubuntu environment with Ansible installed |
+| 2 | Linux target nodes | Docker-based Ubuntu 24.04 nodes with SSH |
+| 3 | Inventory and connectivity | `web` inventory, key-based SSH, successful ping |
+| 4 | Baseline configuration | Packages, group, user, sudo, directories, permissions |
+| 5 | Nginx | Installation, Jinja2 templates, validation, handlers, HTTP checks |
+| 6 | Roles | `base` and `nginx` extracted into reusable roles |
+| 7 | Linux hardening | `hardening` role added; SSH, sudo, account, and file-permission hardening |
+| 8 | Docker management | `community.docker` manages network, image, and container through the API |
+| 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` |
+| 10 | Troubleshooting | **Deferred. Not implemented and not claimed complete.** |
+| 11 | Documentation and portfolio | This README and repository presentation pass |
 
-- **Docker API access is highly privileged.** Anyone who can reach the Docker
-  socket can create privileged containers, mount host paths, or otherwise
-  affect the host. Membership in the `docker` group is effectively
-  root-equivalent. Protect the socket and do not expose it over the network.
-- The managed container does **not** mount `/var/run/docker.sock`, does not use
-  `privileged`, does not use host networking, has no host bind mounts, and
-  publishes only port 8080.
-- Capabilities are dropped to `ALL` and only `CHOWN`, `KILL`,
-  `NET_BIND_SERVICE`, `SETGID`, and `SETUID` are added; `no-new-privileges` is
-  enabled.
-- The official `nginx:alpine` image is not fully rootless: the master runs as
-  root inside the container and workers run as UID 101. A genuinely rootless
-  design would require a different image and configuration.
-- The existing SSH-managed nodes keep their Stage 7 hardening. Stage 8 changes
-  neither their SSH policy nor their Nginx configuration.
+Stages 1–9 are complete and validated. Stage 10 is intentionally deferred; the
+repository does not contain a Stage 10 exercise set or results.
 
-### Limitations
+## Key Technical Design Decisions
 
-- Single Docker engine (Docker Desktop); no clustering, scheduling, or
-  multi-node placement. This is **not Kubernetes** and is not a substitute for
-  it.
-- No persistent volume, TLS, authentication, custom Nginx configuration, or
-  application deployment; only the default nginx page.
-- Tag pinning is not digest pinning; a publisher can republish a tag.
-- The health check covers local HTTP availability only, not upstream
-  dependencies.
-- Docker Desktop's WSL integration and socket path are environment-specific; a
-  remote engine would need a different `docker_host` and TLS settings.
-- The role manages a single container and does not model service dependencies
-  or an application stack.
-- Docker API privilege is coarse: this setup cannot safely delegate control of
-  one container to an unprivileged user while blocking the rest of the engine.
+### Why Docker containers instead of VirtualBox VMs?
 
-## Idempotency and failure testing (Stage 9)
+The lab is designed to run comfortably on a single 8 GB Windows laptop.
+Lightweight Ubuntu containers start quickly, rebuild predictably, and still
+provide realistic SSH and Linux administration targets. Each node is limited to
+256 MB of memory and 0.50 CPU in `compose.yaml`.
 
-Stage 9 is a controlled test campaign, not a new deployment. No new roles,
-workloads, networks, or infrastructure were added. Every failure injection was
+Containers are not equivalent to full virtual machines. They share the host
+kernel, do not run systemd, and cannot represent host-level controls such as
+kernel tuning or a real boot process. Those gaps are documented rather than
+hidden.
+
+### Why WSL2?
+
+WSL2 provides the Linux environment for the Ansible control node while keeping
+the workflow integrated with Windows and Docker Desktop. The control node uses
+the Docker Desktop socket for the Docker API path and reaches published
+container ports through `127.0.0.1`.
+
+This is a local development topology, not a production control plane.
+
+### Why no systemd?
+
+The target image starts `sshd -D` as PID 1, so there is no systemd, `systemctl`,
+or `service` manager inside the containers. The roles handle services in a way
+that is appropriate for the container:
+
+- Nginx is started as a normal process with `nginx` when `pgrep` shows it is not
+  running.
+- Configuration is validated with `nginx -t`.
+- Reloads use `nginx -s reload`.
+- The SSH daemon is reloaded with `kill -HUP 1` after `sshd -t` succeeds.
+
+The absence of systemd is a deliberate container constraint, not an oversight.
+
+### Why no firewall, fail2ban, auditd, SELinux, or AppArmor?
+
+These controls were intentionally excluded because they do not provide
+meaningful or representative behavior in this unprivileged container lab:
+
+| Control | Why it is excluded here |
+|---|---|
+| UFW / iptables / firewalld | Docker publishes ports at the host layer; container rules do not control host exposure and can conflict with Docker |
+| fail2ban | Key-only authentication for a single account, no public internet exposure, and no systemd/journald for log-driven banning |
+| auditd | No auditd/systemd; kernel audit is host-scoped |
+| SELinux / AppArmor | Not enabled in these containers |
+| Kernel `sysctl` hardening | The container shares the host kernel; many knobs are namespaced or read-only, and changes can affect the host |
+| systemd hardening | No systemd in these containers |
+
+These are not implemented and are not claimed. They belong on a real host, VM,
+or managed platform with the appropriate control plane.
+
+### Why separate SSH management from Docker API management?
+
+The two paths demonstrate different Ansible integration patterns:
+
+- SSH management configures the operating system of the Linux nodes.
+- Docker API management configures Docker resources on the engine.
+
+Keeping them separate avoids conflating a managed Linux host with a disposable
+workload. `ansible-managed-nginx` is not an SSH node, and `linux-node-1` /
+`linux-node-2` are not Docker API-managed workloads. The separation also makes
+the security boundary clear: Docker API access is highly privileged, while SSH
+access is restricted to the `ansible` user.
+
+### Why roles, defaults, and vars?
+
+Each role keeps its public knobs in `defaults/main.yml` and its internal
+paths/constants in `vars/main.yml`. That prevents inventory data from
+accidentally redirecting a role to the wrong file or relaxing a security mode.
+`playbooks/site.yml` applies the roles in dependency order: accounts and
+directories first, hardening second, application deployment last.
+
+### Why a pinned image tag?
+
+The Docker workload uses `nginx:1.31.10-alpine`, not `latest`. A mutable tag
+makes a deployment less reproducible because the same playbook can silently
+deploy different bytes. This lab pins a tag rather than a digest; a stricter
+production policy would pin the digest as well.
+
+## Security
+
+### SSH and account controls
+
+The `hardening` role manages an sshd drop-in rather than replacing
+`/etc/ssh/sshd_config`. It validates the candidate with `sshd -t -f %s` before
+installation, then asserts the effective configuration with `sshd -T`.
+
+| Control | Implemented state | Evidence |
+|---|---|---|
+| SSH authentication | Public key required; password and keyboard-interactive disabled | `sshd -T` |
+| Root login | Disabled | `sshd -T` |
+| Allowed users | `AllowUsers ansible` | `sshd -T` |
+| `MaxAuthTries` | `3` | `sshd -T` |
+| `LoginGraceTime` | `30` seconds | `sshd -T` |
+| Idle connections | `ClientAliveInterval 300`, `ClientAliveCountMax 2` | `sshd -T` |
+| TCP forwarding | Disabled | `sshd -T` |
+| Agent forwarding | Disabled | `sshd -T` |
+| X11 forwarding | Disabled | `sshd -T` |
+| Empty passwords | Disabled | `sshd -T` |
+| Host-key file protection | SSH host private keys are root-owned, mode `0600` | `stat` |
+| sshd configuration | Root-owned; drop-in mode `0644`; candidate validated before use | `sshd -t`, `stat` |
+| Sudo | Explicit `NOPASSWD` rule for `ansible` in `/etc/sudoers.d/ansible` (mode `0440`) | `visudo -cf`, `sudo -n true` |
+| Broad sudo group | `ansible` removed from `%sudo`; the validated drop-in is the single grant | `getent group sudo` |
+| Lab user | `labuser` has no sudo access | `sudo -u labuser sudo -n true` fails |
+| Unused base account | `ubuntu` removed from all supplementary groups, including `sudo` | `id ubuntu`, `getent group sudo` |
+| Root password | Locked | `passwd -S root` |
+| `/etc/sudoers.d` | Mode `0750 root:root` | `stat` |
+| Account databases | `/etc/passwd` `0644`; `/etc/shadow` `0640`; `/etc/group` `0644`; `/etc/gshadow` `0640` | `stat` |
+| Lab directories | `/opt/lab`, `/opt/lab/scripts`, `/opt/lab/data` owned by `labuser:labteam`, mode `0750` | `stat` |
+
+### Nginx controls
+
+- The vhost and page are rendered from Jinja2 templates.
+- The vhost is validated with `nginx -t` before the reload handler runs.
+- Static content is owned by `www-data:www-data`; the index is mode `0644`.
+- The vhost is root-owned and mode `0644`.
+- The default site is removed; only the lab site is enabled.
+- An invalid candidate must fail validation before any reload. The Stage 9
+  invalid-configuration test confirmed that the running Nginx kept its previous
+  in-memory configuration.
+
+One limitation remains: the role writes the rendered candidate to
+`sites-available` before running `nginx -t`. Validation prevents activation and
+reload, but an invalid file remains on disk until a corrective run. A production
+implementation should validate the candidate before replacing the live file,
+for example with a staged file plus atomic move or a `validate` expression on the
+template task.
+
+### Docker workload controls
+
+| Control | Implemented state |
+|---|---|
+| Privileged mode | `false` |
+| Host networking | No; uses `ansible-lab-net` |
+| Docker socket mount | No |
+| Host bind mounts | None |
+| Published port | Only `8080:80/tcp` |
+| Capabilities | Drop `ALL`; add only `CHOWN`, `KILL`, `NET_BIND_SERVICE`, `SETGID`, `SETUID` |
+| Privilege escalation | `no-new-privileges:true` |
+| Health check | Local HTTP request inside the container |
+| Ownership labels | `com.ansible.managed`, `com.ansible.role`, `com.ansible.stage`, `com.ansible.workload` |
+
+The official `nginx:alpine` image is not fully rootless. The master process runs
+as root inside the container so it can bind port 80 and drop its workers; worker
+processes run as UID 101 (`nginx`). A fully rootless design would require a
+different image, a custom configuration, and an unprivileged listening port.
+
+### Important security limitations
+
+- **Docker Engine API access is root-equivalent.** Anyone who can reach the
+  Docker socket can create privileged containers, mount host paths, or
+  otherwise affect the host. Membership in the `docker` group is effectively
+  root-equivalent. The socket is not exposed over the network by this lab.
+- **Host-key verification is disabled.** `ansible.cfg` sets
+  `host_key_checking = False` because the target containers are disposable and
+  regenerate host keys when they are rebuilt. A production inventory would
+  manage `known_hosts` and keep strict host-key checking enabled.
+- **HTTP is not secured with TLS.** The lab serves plain HTTP on localhost.
+- **No secrets management system is used.** The repository's only local
+  secret-adjacent file is `.env`, which is gitignored and contains a public key,
+  not a private key.
+- **The workload is not hardened like a host.** The container controls above are
+  Docker-level controls; the workload does not receive the Stage 7 SSH or
+  account hardening because it is not an SSH-managed Linux node.
+
+## Idempotency
+
+The principle is straightforward:
+
+> Running configuration management repeatedly should converge the system to the
+> same desired state without producing unnecessary changes.
+
+Measured results from this lab:
+
+| Playbook | Stable result | Notes |
+|---|---|---|
+| `site.yml` | `linux-node-1` and `linux-node-2`: `ok=43 changed=0 skipped=1` | Two consecutive runs after convergence |
+| `docker.yml` | `localhost`: `ok=17 changed=0 skipped=4` | Two consecutive runs after convergence |
+| `docker.yml` first run after teardown | `localhost`: `ok=18 changed=3 skipped=4` | Network, image pull, and container creation |
+| Stage 8 capability tightening | `changed=1` once, then `changed=0` | Container recreated once to apply the new runtime settings |
+| Stage 9 final convergence | `site.yml` twice and `docker.yml` twice, all `changed=0` | After all seven failure/drift tests |
+
+The skipped task in `site.yml` is the guarded Nginx start: Nginx is already
+running. The Docker playbook's skipped tasks are cleanup tasks that only apply
+when `docker_management_state=absent`.
+
+No `changed_when: false` is used to hide real Docker changes. Only read-only
+inspection and verification tasks are marked unchanged.
+
+One practical nuance: `base : Refresh the apt cache` uses
+`cache_valid_time: 3600`. A run made after the one-hour cache window can report
+`changed=1` per node even when packages and configuration are already
+converged; the immediately following run returns to `changed=0`. The Stage 9
+records were taken on immediate repeat runs.
+
+Idempotency is demonstrated for these playbooks and these tasks. It is not a
+claim that every possible external change is detected or that every future task
+will be idempotent.
+
+## Failure and Drift Testing
+
+Stage 9 was a controlled test campaign, not a new deployment. No new roles,
+workloads, networks, or infrastructure were added. Every injection was
 reversible, and the repository finishes in the declared desired state.
 
-### Stage 9A baseline
+| Test | Fault introduced | Detection and reconciliation | Result |
+|---|---|---|---|
+| Linux file permission drift | `/var/www/lab/index.html` mode `0644 → 0666` on `linux-node-1` | `nginx : Deploy the custom index page` restored the mode | `linux-node-1 changed=1`, `linux-node-2 changed=0`; 8081 returned 200; next run `changed=0` |
+| Nginx configuration drift | Valid `X-Lab-Version` header changed to `stage9-drift`, then Nginx reloaded | `nginx : Deploy the site configuration` restored the template; handlers validated and reloaded | `changed=2` on node-1; original checksum restored; headers `1.0.2` / `lab`; 8081 returned 200; next run `changed=0` |
+| Nginx process termination | `pkill -TERM -x nginx` on `linux-node-2`; no listener and 8082 returned `000` | `nginx : Start Nginx if it is not running` started Nginx | `changed=1`; 3 processes; 8082 returned 200; next run `changed=0` |
+| Docker container stopped | `docker stop ansible-managed-nginx`; 8080 returned `000` | `docker_management : Reconcile the managed Nginx container` started the existing container; health handler waited for `healthy` | `changed=1`; same container ID; healthy; 8080 returned 200; next run `changed=0` |
+| Docker network drift | Container disconnected from `ansible-lab-net`; `Networks={}` and 8080 returned `000` | The same reconcile task reattached the container in place | `changed=1`; same container ID; network attached; 8080 returned 200; next run `changed=0` |
+| Missing managed file | `/var/www/lab/index.html` deleted on `linux-node-2`; 8082 returned 403 | `nginx : Deploy the custom index page` recreated the template output | `changed=1`; original hash and mode restored; 8082 returned 200; next run `changed=0` |
+| Invalid Nginx configuration | Temporary extra-var rendered `bogus_directive` into `lab.conf` | `nginx : Validate the assembled Nginx configuration` failed; no handler ran | `failed=1`, `changed=2` on the failed run; running Nginx kept serving the old configuration; correction run `changed=3`; final run `changed=0`; 8081 returned 200 |
 
-| Check | Result |
-|---|---|
-| `site.yml` run 1 | `linux-node-1`/`linux-node-2`: `ok=43 changed=0 skipped=1` |
-| `site.yml` run 2 | `linux-node-1`/`linux-node-2`: `ok=43 changed=0 skipped=1` |
-| `docker.yml` run 1 | `localhost`: `ok=17 changed=0 skipped=4` |
-| `docker.yml` run 2 | `localhost`: `ok=17 changed=0 skipped=4` |
-| SSH | `ansible -m ping all` → `SUCCESS` / `"ping": "pong"` both nodes |
-| Node HTTP | `8081` → 200; `8082` → 200 |
-| Node headers | `X-Lab-Version: 1.0.2`; `X-Lab-Environment: lab` |
-| Docker workload | `ansible-managed-nginx` running, `healthy`, `unless-stopped` |
-| Docker HTTP | `8080` → 200 |
-| Stage 7 hardening | read-only verifier passed on both nodes (`rc=0`) |
+### Invalid configuration details
 
-The Stage 7 verifier confirmed: key-only SSH, `permitrootlogin no`,
-`passwordauthentication no`, `AllowUsers ansible`, `MaxAuthTries 3`, the
-`/etc/sudoers.d` mode `0750`, passwordless sudo only for `ansible`, no sudo for
-`labuser`, and Nginx `nginx -t` success. The hardening state was not changed by
-Stage 9.
-
-### Failure tests
-
-#### 9B — Linux file permission drift
-
-- **Precondition:** `/var/www/lab/index.html` was `0644 www-data:www-data`; 8081 returned 200.
-- **Drift:** changed the mode to `0666` with `ansible.builtin.file`.
-- **Observed:** `stat` reported `mode=666`; 8081 still returned 200 because the file remained readable.
-- **Detection:** `nginx : Deploy the custom index page` reported `changed`.
-- **Recovery:** the template task restored `0644 www-data:www-data`.
-- **Postcondition:** mode `0644`; 8081 returned 200.
-- **Counts:** `linux-node-1 changed=1`, `linux-node-2 changed=0`; second run `changed=0`.
-
-No handler was needed: the index page is static content, and its comment states
-that changing it does not require an Nginx reload.
-
-#### 9C — Nginx configuration drift
-
-- **Precondition:** config checksum `89d82fdd…`; active headers `1.0.2` / `lab`.
-- **Drift:** changed the valid header value to `stage9-drift` with `sed`, ran `nginx -t`, and reloaded Nginx. The syntax stayed valid.
-- **Observed:** `X-Lab-Version: stage9-drift`; 8081 returned 200.
-- **Detection:** `nginx : Deploy the site configuration` reported `changed`.
-- **Recovery:** the handler chain ran `nginx : Validate Nginx before reload` and then `nginx : Reload Nginx`.
-- **Postcondition:** the original checksum `89d82fdd…` was restored; headers returned to `1.0.2` / `lab`; 8081 returned 200.
-- **Counts:** `changed=2` (config + reload) on node-1, node-2 `changed=0`; second run `changed=0`.
-
-#### 9D — Nginx process failure
-
-- **Precondition:** 3 Nginx processes; 8082 returned 200.
-- **Drift:** used `pkill -TERM -x nginx` (no `systemctl`, no `service`). The container does not run systemd.
-- **Observed:** `processes=0`, no listener on port 80, 8082 returned `000`.
-- **Detection:** `nginx : Start Nginx if it is not running` reported `changed`.
-- **Recovery:** the role ran `nginx`, which started a new master and workers.
-- **Postcondition:** 3 Nginx processes; 8082 returned 200.
-- **Counts:** node-2 `changed=1`, node-1 `changed=0`; second run `changed=0`.
-
-This is reconciliation at playbook runtime, not continuous supervision. The
-role only checks `pgrep -x nginx` when the playbook runs.
-
-#### 9E — Docker container stopped
-
-- **Precondition:** container `8492c81e…` running and `healthy`; 8080 returned 200.
-- **Drift:** `docker stop ansible-managed-nginx`.
-- **Observed:** `Status=exited`, `Running=false`; 8080 returned `000`.
-- **Detection:** `docker_management : Reconcile the managed Nginx container` reported `changed`.
-- **Recovery:** `state: started` restarted the existing container; the health handler waited for `healthy`.
-- **Postcondition:** the **same container ID** was running and healthy; 8080 returned 200.
-- **Counts:** `changed=1`; second run `changed=0`.
-
-Docker's `unless-stopped` policy does not override a manual `docker stop`;
-Ansible only restores the container when the playbook is run again.
-
-#### 9F — Docker network drift
-
-- **Precondition:** `ansible-managed-nginx` attached to `ansible-lab-net`; 8080 returned 200.
-- **Drift:** `docker network disconnect -f ansible-lab-net ansible-managed-nginx`.
-- **Observed:** `NetworkSettings.Networks` was `{}`; the loopback health check still reported `healthy`, but 8080 returned `000` because the published port had no container network address.
-- **Detection:** `docker_management : Reconcile the managed Nginx container` reported `changed`.
-- **Recovery:** Ansible reconnected the existing container to `ansible-lab-net` in place.
-- **Postcondition:** the **same container ID** was running, attached to the expected network, and 8080 returned 200.
-- **Counts:** `changed=1`; second run `changed=0`.
-
-The module updates the running container's network attachment rather than
-recreating the container. The network resource itself was not deleted, so no
-network recreation was needed.
-
-#### 9G — Missing managed file
-
-- **Precondition:** `/var/www/lab/index.html` existed at `0644`, hash `ddf11ed1…`; 8082 returned 200.
-- **Drift:** deleted the file with `ansible.builtin.file: state=absent`.
-- **Observed:** the site root was empty; 8082 returned 403.
-- **Detection:** `nginx : Deploy the custom index page` reported `changed`.
-- **Recovery:** the template recreated the file.
-- **Postcondition:** mode `0644`, owner `www-data:www-data`, the original hash `ddf11ed1…` was restored, 8082 returned 200, and the page contained `Linux Node 2`.
-- **Counts:** node-2 `changed=1`, node-1 `changed=0`; second run `changed=0`.
-
-#### 9H — Invalid configuration validation
-
-The invalid value was supplied only as temporary extra-vars; it was not
-committed:
+The invalid value was supplied only as temporary extra-vars and was not
+committed. The temporary file contained:
 
 ```yaml
+---
 lab_app_version: '1.0.2"; bogus_directive on; #'
+```
+
+The test was run with:
+
+```bash
+ansible-playbook playbooks/site.yml \
+  --limit linux-node-1 \
+  -e @/tmp/stage9-invalid-vars.yml
 ```
 
 The rendered line became:
@@ -596,102 +407,244 @@ The rendered line became:
 add_header X-Lab-Version "1.0.2"; bogus_directive on; #" always;
 ```
 
-- **Precondition:** config checksum `89d82fdd…`; `nginx -t` succeeded; 8081 returned 200 with headers `1.0.2` / `lab`.
-- **Drift:** ran `ansible-playbook playbooks/site.yml --limit linux-node-1 -e @/tmp/stage9-invalid-vars.yml`.
-- **Detection:** `nginx : Validate the assembled Nginx configuration` failed with `unknown directive "bogus_directive"` at `lab.conf:14`. The run ended `failed=1`, `changed=2` (index page and config), and **no handler ran**.
-- **Observed:** the invalid config was on disk and `nginx -t` failed, but the running master (PID 843) and its workers were still serving. 8081 returned 200 with the original headers, because Nginx had not been reloaded.
-- **Recovery:** reran the playbook without the invalid extra-var. The template restored the index page and config, validation passed, the handler chain validated and reloaded Nginx.
-- **Postcondition:** config checksum `89d82fdd…` restored; `nginx -t` succeeded; 8081 returned 200 with `1.0.2` / `lab`; the next run was `changed=0`.
-- **Correction counts:** `changed=3` (index page, config, reload).
+`nginx -t` rejected it with `unknown directive "bogus_directive"` at
+`lab.conf:14`. Because validation runs before `meta: flush_handlers`, the reload
+handler did not run. The running Nginx master kept its old in-memory
+configuration and continued serving 200 with the original headers.
 
-The role's explicit `Validate the assembled Nginx configuration` task runs
-before `meta: flush_handlers`. When it failed, the notify was still pending and
-the reload handler never ran. The working master kept its old in-memory
-configuration.
+A corrective run without the invalid extra-var restored the template output,
+validated it, reloaded Nginx, and converged at `changed=0`. The temporary
+extra-vars file is not part of the repository; a reader can recreate it from the
+YAML above to repeat the test.
 
-### Failure test matrix
+### What this testing does and does not prove
 
-| Test | Drift/failure | Detection | Recovery | Final state |
-|---|---|---|---|---|
-| Linux file permission | `index.html` mode `0644 → 0666` | `nginx : Deploy the custom index page` | Template reset `0644 www-data:www-data` | Restored; 8081 200; `changed=1 → 0` |
-| Nginx configuration | Valid header changed to `stage9-drift` | `nginx : Deploy the site configuration` | Template restore; handler validate + reload | Checksum restored; headers `1.0.2`/`lab`; 8081 200; `changed=2 → 0` |
-| Nginx process | `pkill -TERM -x nginx` | `nginx : Start Nginx if it is not running` | Ran `nginx` | 3 processes; 8082 200; `changed=1 → 0` |
-| Docker container stopped | `docker stop ansible-managed-nginx` | `docker_management : Reconcile the managed Nginx container` | `state: started`; health handler | Same container ID; healthy; 8080 200; `changed=1 → 0` |
-| Docker network drift | Container disconnected from `ansible-lab-net` | `docker_management : Reconcile the managed Nginx container` | Reconnected in place | Same container ID; network attached; 8080 200; `changed=1 → 0` |
-| Managed file deleted | `/var/www/lab/index.html` removed | `nginx : Deploy the custom index page` | Template recreated file | Original hash/mode; 8082 200; `changed=1 → 0` |
-| Invalid configuration | `bogus_directive` from temporary extra-var | `nginx : Validate the assembled Nginx configuration` | Fixed extra-var; template restored; handler reloaded | `failed=1`, no handler; correction `changed=3`; final `changed=0`; 8081 200 |
+The tests prove that the declared tasks detect and reconcile the specific drift
+scenarios listed above when the playbook is invoked. They do **not** prove
+continuous monitoring, automatic self-healing, high availability, or
+orchestration. Ansible only compares desired and actual state when it runs.
 
-### Final convergence
+## Limitations
 
-After all seven tests:
+This section is intentionally explicit. The lab is useful precisely because its
+boundaries are clear.
 
-```text
-site.yml run 1: linux-node-1/2 ok=43 changed=0 skipped=1
-site.yml run 2: linux-node-1/2 ok=43 changed=0 skipped=1
-docker.yml run 1: localhost ok=17 changed=0 skipped=4
-docker.yml run 2: localhost ok=17 changed=0 skipped=4
-```
-
-Final verification:
-
-- `ansible -m ping all` → both nodes `SUCCESS` / `"ping": "pong"`
-- 8080, 8081, and 8082 all returned 200
-- node headers were `X-Lab-Version: 1.0.2` and `X-Lab-Environment: lab`
-- `ansible-managed-nginx` was running, attached to `ansible-lab-net`, `healthy`, with `unless-stopped`
-- Stage 7 hardening remained active
-
-### Ansible's limitations
-
-Ansible is **not** a continuous monitoring system. It does not watch processes,
-ports, files, or containers between runs. It is **not** systemd, and it is
-**not** Kubernetes. There is no controller loop that notices a process dying or
-a container stopping and automatically repairs it.
-
-The reconciliation model demonstrated here is:
-
-```text
-drift/failure occurs
-→ an operator or scheduler runs the playbook
-→ Ansible compares declared desired state with observed actual state
-→ Ansible changes only what is necessary
-→ verification confirms recovery
-```
-
-Important consequences:
-
-- Nginx was restored only because `site.yml` ran after it was killed. Without
-  another invocation, it would have stayed down.
-- The Docker container was restarted only because `docker.yml` ran. Docker's
-  restart policy does not override a deliberate `docker stop`.
-- Drift detection is playbook-driven; there is no alerting or background
-  watcher.
-- Handlers run only after their notifying task changes and after ordered
-  validation. A failed play does not flush pending handlers.
-- The invalid-config test exposed a real limitation: the role writes the
-  rendered config to `sites-available` before running `nginx -t`. Validation
-  prevented activation and reload, and the running Nginx kept serving the old
-  configuration, but the invalid file remained on disk until the corrective
-  run. A production design should validate the candidate before replacing the
-  live file (for example, `validate: nginx -t -c %s` on the template task, or a
-  staged file plus atomic move).
-- Ansible does not provide automatic self-healing, high availability, or
-  continuous enforcement. Those require a supervisor, a scheduler, a
-  monitoring/alerting system, or an orchestrator — none of which were added in
-  this stage.
-- These tests are controlled lab exercises, not a production chaos-engineering
+- **Local Docker Desktop environment.** The lab runs on one Windows machine and
+  one Docker engine. It is not a multi-host or cloud deployment.
+- **Only two Linux target containers.** The `web` inventory contains
+  `linux-node-1` and `linux-node-2`; there is no fleet, autoscaling, or
+  scheduling layer.
+- **No production high availability.** There is no load balancer, failover,
+  clustering, or replicated control plane.
+- **No Kubernetes.** Docker resources are managed through the Docker API, not a
+  container orchestrator.
+- **No cloud deployment.** There are no cloud resources, Terraform, or remote
+  infrastructure providers.
+- **No continuous monitoring.** There is no Prometheus, Grafana, Loki, alerting,
+  or metrics stack.
+- **No background self-healing.** Ansible only reconciles state when a playbook
+  is executed. Docker's `unless-stopped` policy does not override a deliberate
+  `docker stop`.
+- **Containers are not full VMs.** They share the host kernel and do not run
+  systemd. Kernel, firewall, audit, and MAC controls are intentionally excluded.
+- **Docker Engine API access is highly privileged.** The socket is effectively
+  root-equivalent and is not safe to expose to untrusted users.
+- **No persistent application data.** The Docker workload has no volume and
+  serves the upstream Nginx page; the node Nginx page is rendered static
+  content.
+- **No production TLS.** All lab endpoints use plain HTTP on localhost.
+- **Nginx image and configuration limits.** The Docker workload uses the
+  upstream image with its default page and no custom vhost. The node Nginx
+  version is the Ubuntu 24.04 package (`1.24.0`).
+- **Tag pinning is not digest pinning.** The workload pins
+  `nginx:1.31.10-alpine`; a publisher could still republish that tag.
+- **Host-key checking is disabled** for the disposable nodes, as described in
+  the security section.
+- **Check mode is not a clean verification gate.** The hardening role asserts on
+  live `sshd -T` output and the Docker verification asserts on registered HTTP
+  results. In check mode those read-only tasks are skipped, so the assertions
+  fail even when the live system is correct. A normal playbook run is the
+  supported verification path.
+- **Stage 10 troubleshooting is deferred.** No Stage 10 exercises, results, or
+  claims are included.
+- **Stage 9 is controlled lab testing**, not a production chaos-engineering
   framework.
 
-## Status
+## How to Run
 
-- [x] WSL2 control node with Ansible
-- [x] Two Docker-managed Linux nodes over SSH
-- [x] Inventory and Ansible connectivity
-- [x] Baseline playbook and variables
-- [x] Handlers and templates
-- [x] Roles
-- [x] User and permission management
-- [x] Nginx deployment
-- [x] Linux hardening
-- [x] Docker management with Ansible
-- [x] Idempotency and failure testing
-- [x] Idempotency evidence and full documentation
+### Prerequisites
+
+- Windows 11 with WSL2 and Docker Desktop, with WSL integration enabled for the
+  Ubuntu distribution.
+- The project checked out inside the WSL Ubuntu filesystem.
+- Ansible installed in WSL.
+- An SSH key pair for the `ansible` user.
+- Python Docker SDK and the `community.docker` collection for the Docker API
+  workload.
+
+### Quick start
+
+```bash
+# 1. Start Docker Desktop, then open the WSL2 Ubuntu shell.
+cd ~/projects/ansible-linux-lab
+
+# 2. Create a lab key once. The private key stays on the control node.
+ssh-keygen -t ed25519 -C ansible-linux-lab -f ~/.ssh/lab_ed25519
+
+# 3. Create the local .env and paste the PUBLIC key.
+cp .env.example .env
+$EDITOR .env        # SSH_PUBKEY=ssh-ed25519 AAAA... ansible-linux-lab
+
+# 4. Build and start the two Linux nodes.
+docker compose up -d --build
+
+# 5. Install the Docker module prerequisites if they are missing.
+sudo apt-get install -y python3-docker
+ansible-galaxy collection install community.docker
+
+# 6. Confirm inventory and SSH connectivity.
+ansible all -m ping
+
+# 7. Configure both Linux nodes over SSH.
+ansible-playbook playbooks/site.yml
+
+# 8. Manage the separate Docker workload through the Docker API.
+ansible-playbook playbooks/docker.yml
+
+# 9. Verify the three HTTP endpoints.
+curl -s -o /dev/null -w '8081 -> %{http_code}\n' http://127.0.0.1:8081/
+curl -s -o /dev/null -w '8082 -> %{http_code}\n' http://127.0.0.1:8082/
+curl -s -o /dev/null -w '8080 -> %{http_code}\n' http://127.0.0.1:8080/
+docker ps
+```
+
+The inventory expects the key at `~/.ssh/lab_ed25519`. If you use a different
+key path, update `inventory/hosts.yml`. The `.env` file must contain only the
+public key line; never put the private key in it.
+
+### Optional Docker workload cleanup
+
+```bash
+ansible-playbook playbooks/docker.yml -e docker_management_state=absent
+```
+
+This removes the managed container, the `ansible-lab-net` network, and the
+pinned image by default. It never targets `linux-node-1` or `linux-node-2`.
+
+## Verification
+
+### Connectivity and convergence
+
+```bash
+ansible all -m ping
+ansible-playbook playbooks/site.yml
+ansible-playbook playbooks/docker.yml
+```
+
+Expected:
+
+- Both hosts return `SUCCESS` with `"ping": "pong"`.
+- A converged `site.yml` run reports `changed=0` for both nodes on an immediate
+  repeat. The one-hour apt cache refresh can produce `changed=1` after the cache
+  window expires.
+- A converged `docker.yml` run reports `changed=0` for `localhost`.
+
+### HTTP and headers
+
+```bash
+for port in 8080 8081 8082; do
+  curl -s -o /dev/null -w "$port -> %{http_code}\n" "http://127.0.0.1:$port/"
+done
+
+curl -s http://127.0.0.1:8081/healthz
+curl -sI http://127.0.0.1:8081/ | grep -Ei '^(HTTP/|X-Lab-)'
+curl -sI http://127.0.0.1:8082/ | grep -Ei '^(HTTP/|X-Lab-)'
+```
+
+Expected: all three endpoints return `200`; `/healthz` returns `ok`; the node
+headers include `X-Lab-Version: 1.0.2` and `X-Lab-Environment: lab`.
+
+### Docker workload
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+docker inspect ansible-managed-nginx \
+  --format 'status={{.State.Status}} health={{.State.Health.Status}} restart={{.HostConfig.RestartPolicy.Name}}'
+```
+
+Expected: `ansible-managed-nginx` is running and `healthy`, with restart policy
+`unless-stopped`; `linux-node-1` and `linux-node-2` are still running.
+
+### Hardening evidence
+
+```bash
+ansible web -b -m ansible.builtin.script -a scripts/verify-stage7.sh
+```
+
+This is read-only and reports the effective SSH policy, sensitive file modes,
+account posture, sudo capability, listening sockets, and Nginx status.
+
+### Check-mode caveat
+
+`ansible-playbook playbooks/site.yml --check` and
+`ansible-playbook playbooks/docker.yml --check` are safe read-only operations,
+but they are not clean pass/fail gates for this lab. In check mode, the
+read-only `command` tasks used for hardening assertions and the HTTP `uri`
+verification tasks are skipped, so later assertions lack their registered
+results. Use a normal playbook run for verification; it is idempotent when the
+system is already converged.
+
+## Interview Talking Points
+
+1. **Why WSL2 plus Docker containers?** WSL2 gives a real Linux shell for
+   Ansible while Docker keeps the two targets lightweight and reproducible on a
+   single Windows laptop. The trade-off is that containers are not full VMs.
+2. **How does Ansible connect to the targets?** It uses the `web` inventory,
+   key-based SSH as `ansible`, ports `2221` and `2222`, and sudo for privilege
+   escalation. No agent is installed on the targets.
+3. **Why are SSH and Docker API management separate?** They manage different
+   things: the Linux operating system versus Docker resources. Keeping them
+   separate avoids treating a disposable workload as an SSH-managed host and
+   makes the security boundary explicit.
+4. **How do roles improve organization?** `base`, `hardening`, `nginx`, and
+   `docker_management` each own a focused responsibility. Defaults expose safe
+   knobs; vars protect internal paths and constants; the playbook fixes the
+   order.
+5. **How do Jinja2 templates and handlers work here?** The Nginx vhost and page
+   are rendered from inventory data. Configuration changes notify handlers that
+   validate the assembled configuration before reloading Nginx.
+6. **How was SSH hardened?** A validated drop-in disables root and password
+   login, requires public keys, restricts `AllowUsers`, reduces `MaxAuthTries`,
+   tightens `LoginGraceTime` and idle settings, disables forwarding, and is
+   checked with `sshd -T`. Sudo is separated from the broad `%sudo` group.
+7. **Why were firewall, fail2ban, auditd, SELinux, and AppArmor excluded?**
+   They are host-level or systemd-dependent controls that do not behave
+   representatively in these unprivileged containers. They are documented as
+   excluded rather than pretended.
+8. **How was idempotency tested?** Repeated `site.yml` and `docker.yml` runs were
+   required to reach `changed=0`. Drift was then introduced and reconciled, and
+   the playbooks returned to `changed=0`.
+9. **How were failures introduced and recovered?** Controlled changes covered
+   file modes, valid Nginx configuration drift, process termination, a stopped
+   container, a detached Docker network, a deleted managed file, and an invalid
+   Nginx configuration. Each had a precondition, observation, reconciliation,
+   and postcondition.
+10. **Why is Ansible not a continuous process supervisor?** It has no background
+    loop. It reconciles only when invoked. Nginx and the Docker container stayed
+    down until the relevant playbook ran again.
+11. **What are the biggest limitations?** One local Docker engine, two target
+    containers, no HA, no monitoring, no TLS, no persistence, and a
+    root-equivalent Docker socket.
+12. **What would change in production or cloud?** Managed hosts or VMs, strict
+    `known_hosts`, a secrets manager, TLS, monitoring and alerting, image digest
+    pinning, backups, network policy, and a real scheduler or orchestrator where
+    appropriate.
+
+## Current Status
+
+- Stages 1–9: complete and validated.
+- Stage 10: deferred and not implemented.
+- Stage 11: documentation and portfolio presentation pass.
+- The working lab ends in the declared desired state: both SSH-managed nodes are
+  healthy, the Docker workload is healthy, and the three HTTP endpoints return
+  `200`.
