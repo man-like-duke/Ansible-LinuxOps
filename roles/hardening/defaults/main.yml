@@ -1,0 +1,40 @@
+---
+# Public knobs: policy values a consumer may override per environment or host.
+#
+# These are defaults, not secrets or implementation paths. Changing them changes
+# security policy, so review the effect on the Ansible access path first.
+
+hardening_ssh_port: 22
+hardening_ssh_allowed_users:
+  - ansible
+
+hardening_ssh_permit_root_login: "no"
+hardening_ssh_password_authentication: "no"
+hardening_ssh_kbd_interactive_authentication: "no"
+hardening_ssh_pubkey_authentication: "yes"
+hardening_ssh_permit_empty_passwords: "no"
+hardening_ssh_x11_forwarding: "no"
+hardening_ssh_authentication_methods: publickey
+
+hardening_ssh_max_auth_tries: 3
+hardening_ssh_login_grace_time: 30
+hardening_ssh_client_alive_interval: 300
+hardening_ssh_client_alive_count_max: 2
+hardening_ssh_allow_tcp_forwarding: "no"
+hardening_ssh_allow_agent_forwarding: "no"
+
+hardening_automation_user: ansible
+hardening_lab_user: labuser
+
+# Base-image accounts that are not used by this lab. The role removes them from
+# all supplementary groups (notably `sudo`) without deleting the accounts.
+hardening_unused_users:
+  - ubuntu
+
+# The automation account's authoritative sudo grant is the validated
+# /etc/sudoers.d/ansible drop-in. The image also placed it in the broad `sudo`
+# group; removing that redundant membership demonstrates least privilege while
+# keeping the explicit NOPASSWD rule.
+hardening_remove_automation_from_sudo_group: true
+
+hardening_sudoers_dir_mode: "0750"

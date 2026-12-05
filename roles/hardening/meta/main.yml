@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  role_name: hardening
+  author: Prosper Nwoji
+  description: SSH, account, sudo, and file-permission hardening for Linux lab nodes
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - linux
+    - hardening
+    - ssh
+    - sudo
+
+dependencies: []

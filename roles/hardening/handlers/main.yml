@@ -1,0 +1,11 @@
+---
+# Handlers run in definition order. If `sshd -t` fails, the reload never runs
+# and the running sshd keeps its old, known-good configuration.
+- name: Validate the assembled SSH configuration
+  ansible.builtin.command: "{{ hardening_sshd_binary }} -t"
+  changed_when: false
+  listen: sshd configuration changed
+
+- name: Reload sshd
+  ansible.builtin.command: "kill -HUP {{ hardening_sshd_pid }}"
+  listen: sshd configuration changed

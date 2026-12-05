@@ -1,0 +1,231 @@
+---
+# Manage the SSH policy as a drop-in, never by replacing /etc/ssh/sshd_config.
+# The template's `validate` option checks the candidate file before it is moved
+# into place, so an invalid drop-in cannot replace the live one.
+- name: Ensure the SSH drop-in directory exists
+  ansible.builtin.file:
+    path: "{{ hardening_sshd_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the hardened SSH drop-in
+  ansible.builtin.template:
+    src: sshd_hardening.conf.j2
+    dest: "{{ hardening_sshd_dropin }}"
+    owner: root
+    group: root
+    mode: "{{ hardening_sshd_dropin_mode }}"
+    validate: "{{ hardening_sshd_binary }} -t -f %s"
+  notify: sshd configuration changed
+
+# Every permission here has a reason:
+# - sshd_config is public configuration, but must not be group/world writable.
+# - the drop-in directory and file are root-owned policy.
+# - sudoers and its drop-ins are 0440; the directory is tightened to 0750 so
+#   unprivileged users cannot even list the rules.
+# - account databases keep their distribution-standard modes.
+- name: Enforce permissions on SSH configuration files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ hardening_sshd_config }}", mode: "0644" }
+    - { path: "{{ hardening_sshd_config_dir }}", mode: "0755" }
+    - { path: "{{ hardening_sshd_dropin }}", mode: "{{ hardening_sshd_dropin_mode }}" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Enforce permissions on sudo configuration
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ hardening_sudoers }}", mode: "0440" }
+    - { path: "{{ hardening_sudoers_dir }}", mode: "{{ hardening_sudoers_dir_mode }}" }
+    - { path: "{{ hardening_ansible_sudoers }}", mode: "0440" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Enforce permissions on the account databases
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ hardening_passwd_file }}", group: root, mode: "0644" }
+    - { path: "{{ hardening_shadow_file }}", group: shadow, mode: "0640" }
+    - { path: "{{ hardening_group_file }}", group: root, mode: "0644" }
+    - { path: "{{ hardening_gshadow_file }}", group: shadow, mode: "0640" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Find SSH host private keys
+  ansible.builtin.find:
+    paths: "{{ hardening_sshd_config | dirname }}"
+    patterns: "ssh_host_*_key"
+    file_type: file
+  register: hardening_ssh_host_keys
+
+- name: Enforce permissions on SSH host private keys
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ hardening_ssh_host_keys.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# Validate both the main file (which pulls in the drop-ins) and the role-owned
+# drop-in. `visudo -c` is a read-only syntax/server-consistency check.
+- name: Validate the main sudoers file
+  ansible.builtin.command: "{{ hardening_visudo }} -cf {{ hardening_sudoers }}"
+  changed_when: false
+
+- name: Validate the Ansible sudoers drop-in
+  ansible.builtin.command: "{{ hardening_visudo }} -cf {{ hardening_ansible_sudoers }}"
+  changed_when: false
+
+# Reduce account privilege without touching the explicit Ansible sudo rule.
+- name: Check which unused accounts exist
+  ansible.builtin.command: "getent passwd {{ item }}"
+  register: hardening_unused_account_checks
+  changed_when: false
+  failed_when: false
+  loop: "{{ hardening_unused_users }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Remove unused accounts from all supplementary groups
+  ansible.builtin.user:
+    name: "{{ item.item }}"
+    groups: []
+    append: false
+  loop: "{{ hardening_unused_account_checks.results }}"
+  when: item.rc == 0
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Remove the automation account from the broad sudo group
+  ansible.builtin.user:
+    name: "{{ hardening_automation_user }}"
+    groups: []
+    append: false
+  when: hardening_remove_automation_from_sudo_group | bool
+
+# Flush the SSH handlers inside the role so the reload happens before the nginx
+# role deploys the application, and so the verification below sees the new
+# live configuration.
+- name: Apply pending SSH handler changes
+  ansible.builtin.meta: flush_handlers
+
+# Effective-configuration evidence. `sshd -T` prints the configuration that
+# sshd will actually use, including values inherited from the main file.
+- name: Read the effective SSH configuration
+  ansible.builtin.command: "{{ hardening_sshd_binary }} -T"
+  register: hardening_sshd_effective
+  changed_when: false
+
+- name: Build the expected effective SSH settings
+  ansible.builtin.set_fact:
+    hardening_expected_sshd_lines:
+      - "port {{ hardening_ssh_port }}"
+      - "permitrootlogin {{ hardening_ssh_permit_root_login }}"
+      - "passwordauthentication {{ hardening_ssh_password_authentication }}"
+      - "kbdinteractiveauthentication {{ hardening_ssh_kbd_interactive_authentication }}"
+      - "pubkeyauthentication {{ hardening_ssh_pubkey_authentication }}"
+      - "permitemptypasswords {{ hardening_ssh_permit_empty_passwords }}"
+      - "x11forwarding {{ hardening_ssh_x11_forwarding }}"
+      - "maxauthtries {{ hardening_ssh_max_auth_tries }}"
+      - "logingracetime {{ hardening_ssh_login_grace_time }}"
+      - "clientaliveinterval {{ hardening_ssh_client_alive_interval }}"
+      - "clientalivecountmax {{ hardening_ssh_client_alive_count_max }}"
+      - "allowtcpforwarding {{ hardening_ssh_allow_tcp_forwarding }}"
+      - "allowagentforwarding {{ hardening_ssh_allow_agent_forwarding }}"
+      - "authenticationmethods {{ hardening_ssh_authentication_methods }}"
+      - "allowusers {{ hardening_ssh_allowed_users | join(' ') }}"
+      - "usepam yes"
+
+- name: Assert the effective SSH configuration matches the hardening policy
+  ansible.builtin.assert:
+    that:
+      - item in hardening_sshd_effective.stdout_lines
+    fail_msg: "Expected effective SSH setting not found: {{ item }}"
+    success_msg: "Effective SSH setting present: {{ item }}"
+  loop: "{{ hardening_expected_sshd_lines }}"
+  loop_control:
+    label: "{{ item }}"
+
+# Account and sudo evidence. The lab user must have no privilege; the
+# automation user must keep its validated NOPASSWD path.
+- name: Read the sudo group membership
+  ansible.builtin.command: getent group sudo
+  register: hardening_sudo_group
+  changed_when: false
+
+- name: Assert the lab user has no sudo group membership
+  ansible.builtin.assert:
+    that:
+      - hardening_lab_user not in hardening_sudo_group.stdout
+    fail_msg: "{{ hardening_lab_user }} must not be in the sudo group"
+    success_msg: "{{ hardening_lab_user }} is not in the sudo group"
+
+- name: Assert the automation account no longer relies on the sudo group
+  ansible.builtin.assert:
+    that:
+      - hardening_automation_user not in hardening_sudo_group.stdout
+    fail_msg: "{{ hardening_automation_user }} is still in the sudo group"
+    success_msg: "{{ hardening_automation_user }} is not in the sudo group"
+  when: hardening_remove_automation_from_sudo_group | bool
+
+- name: Read the lab user identity
+  ansible.builtin.command: "id {{ hardening_lab_user }}"
+  register: hardening_labuser_id
+  changed_when: false
+
+- name: Assert the lab user only has the lab group
+  ansible.builtin.assert:
+    that:
+      - hardening_lab_user in hardening_labuser_id.stdout
+      - "'sudo' not in hardening_labuser_id.stdout"
+    fail_msg: "{{ hardening_lab_user }} has unexpected group membership"
+    success_msg: "{{ hardening_lab_user }} only has its lab group"
+
+# Functional test: switch to the lab user, then try passwordless sudo.
+# `sudo -l -U` is not reliable here because this sudo version returns 0 while
+# printing "not allowed to run sudo".
+- name: Check that the lab user cannot use sudo
+  ansible.builtin.command: "sudo -u {{ hardening_lab_user }} sudo -n true"
+  register: hardening_labuser_sudo
+  changed_when: false
+  failed_when: false
+
+- name: Assert the lab user cannot use sudo
+  ansible.builtin.assert:
+    that:
+      - hardening_labuser_sudo.rc != 0
+    fail_msg: "{{ hardening_lab_user }} unexpectedly has sudo privileges"
+    success_msg: "{{ hardening_lab_user }} has no sudo privileges"
+
+- name: Verify the automation account still has passwordless sudo
+  ansible.builtin.command: "sudo -u {{ hardening_automation_user }} sudo -n true"
+  changed_when: false
+
+- name: Read the root password status
+  ansible.builtin.command: passwd -S root
+  register: hardening_root_password
+  changed_when: false
+
+- name: Assert the root password is locked
+  ansible.builtin.assert:
+    that:
+      - hardening_root_password.stdout.split()[1] == "L"
+    fail_msg: "The root password is not locked"
+    success_msg: "The root password is locked"

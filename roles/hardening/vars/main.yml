@@ -1,0 +1,24 @@
+---
+# Internal constants: the role's contract with the operating system. These sit
+# above inventory variables so environment data cannot redirect the role to the
+# wrong file or relax a file mode.
+hardening_sshd_binary: /usr/sbin/sshd
+hardening_sshd_config: /etc/ssh/sshd_config
+hardening_sshd_config_dir: /etc/ssh/sshd_config.d
+hardening_sshd_dropin: "{{ hardening_sshd_config_dir }}/10-lab.conf"
+hardening_sshd_dropin_mode: "0644"
+
+# In this lab image the entrypoint runs `sshd -D`, so sshd is PID 1. A SIGHUP
+# makes it re-exec and reload its configuration without terminating child
+# sessions; `systemctl` and `service` are not available in the container.
+hardening_sshd_pid: 1
+
+hardening_sudoers: /etc/sudoers
+hardening_sudoers_dir: /etc/sudoers.d
+hardening_ansible_sudoers: "{{ hardening_sudoers_dir }}/ansible"
+hardening_visudo: /usr/sbin/visudo
+
+hardening_passwd_file: /etc/passwd
+hardening_group_file: /etc/group
+hardening_shadow_file: /etc/shadow
+hardening_gshadow_file: /etc/gshadow
