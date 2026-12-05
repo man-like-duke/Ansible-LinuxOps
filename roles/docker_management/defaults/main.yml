@@ -1,0 +1,37 @@
+---
+# Public knobs for the disposable Docker workload. These control Docker
+# resources managed through the Docker API; they do not touch the
+# SSH-managed linux-node-1 / linux-node-2 targets.
+
+# present = reconcile network, image, and container
+# absent  = remove the container, network, and (optionally) the image
+docker_management_state: present
+
+docker_management_network_name: ansible-lab-net
+docker_management_container_name: ansible-managed-nginx
+
+# Pin an explicit nginx:alpine release. Never use a mutable `latest` tag.
+docker_management_image_repository: nginx
+docker_management_image_tag: "1.31.10-alpine"
+
+docker_management_container_port: 80
+docker_management_published_port: 8080
+
+# A disposable lab container should come back after a Docker Desktop restart.
+docker_management_restart_policy: unless-stopped
+
+docker_management_healthcheck_interval: 10s
+docker_management_healthcheck_timeout: 3s
+docker_management_healthcheck_retries: 3
+docker_management_healthcheck_start_period: 5s
+
+# Ownership labels make it obvious which resources belong to this role.
+docker_management_labels:
+  com.ansible.managed: "true"
+  com.ansible.role: docker_management
+  com.ansible.stage: "8"
+  com.ansible.workload: ansible-managed-nginx
+
+# Cleanup removes the cached image too, so `state=absent` removes every
+# resource the role created. Set to false to keep the image as a pull cache.
+docker_management_remove_image_on_cleanup: true

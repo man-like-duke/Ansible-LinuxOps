@@ -1,0 +1,30 @@
+---
+# Internal implementation values: the role's contract with this lab, not
+# user-facing knobs.
+docker_management_host: unix:///var/run/docker.sock
+docker_management_image: "{{ docker_management_image_repository }}:{{ docker_management_image_tag }}"
+docker_management_internal_port: "{{ docker_management_container_port }}/tcp"
+
+# The health check proves that nginx answers a local HTTP request inside the
+# container. `wget` is provided by BusyBox in the Alpine-based nginx image.
+docker_management_healthcheck:
+  test:
+    - CMD-SHELL
+    - "wget -q -O /dev/null http://127.0.0.1:{{ docker_management_container_port }}/ || exit 1"
+  interval: "{{ docker_management_healthcheck_interval }}"
+  timeout: "{{ docker_management_healthcheck_timeout }}"
+  retries: "{{ docker_management_healthcheck_retries }}"
+  start_period: "{{ docker_management_healthcheck_start_period }}"
+
+# The official nginx image needs to bind port 80 inside the container and drop
+# its workers to the unprivileged nginx user. Everything else is dropped.
+docker_management_cap_drop:
+  - ALL
+docker_management_capabilities:
+  - CHOWN
+  - KILL
+  - NET_BIND_SERVICE
+  - SETGID
+  - SETUID
+docker_management_security_opts:
+  - no-new-privileges:true

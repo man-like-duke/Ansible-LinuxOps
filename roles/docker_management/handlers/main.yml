@@ -1,0 +1,16 @@
+---
+# Do not rely on a fixed sleep. Wait until Docker itself reports the
+# container's health check as healthy.
+- name: Wait for the managed container to become healthy
+  community.docker.docker_container_info:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_container_name }}"
+  register: docker_management_health_event
+  until: >-
+    docker_management_health_event.container is defined and
+    docker_management_health_event.container.State.Health is defined and
+    docker_management_health_event.container.State.Health.Status == 'healthy'
+  retries: 30
+  delay: 2
+  changed_when: false
+  listen: docker workload changed

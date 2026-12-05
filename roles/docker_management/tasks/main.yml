@@ -1,0 +1,102 @@
+---
+- name: Validate the requested lifecycle state
+  ansible.builtin.assert:
+    that:
+      - docker_management_state in ['present', 'absent']
+    fail_msg: "docker_management_state must be 'present' or 'absent'"
+    quiet: true
+
+# Fail early with a clear message if the Docker socket or SDK is unavailable.
+- name: Confirm the Docker API is reachable
+  community.docker.docker_host_info:
+    docker_host: "{{ docker_management_host }}"
+  register: docker_management_host_info
+  changed_when: false
+
+- name: Show the Docker engine that Ansible is managing
+  ansible.builtin.debug:
+    msg: >-
+      Connected to Docker {{ docker_management_host_info.host_info.ServerVersion }}
+      ({{ docker_management_host_info.host_info.Name }})
+      via {{ docker_management_host }}.
+
+- name: Ensure the workload network exists
+  community.docker.docker_network:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_network_name }}"
+    driver: bridge
+    labels: "{{ docker_management_labels }}"
+    state: present
+  when: docker_management_state == 'present'
+
+- name: Ensure the pinned workload image is present
+  community.docker.docker_image:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_image }}"
+    source: pull
+    force_source: false
+    state: present
+  when: docker_management_state == 'present'
+
+# The container is intentionally low privilege: no privileged mode, no host
+# networking, no Docker socket, no host bind mounts, and only the minimum
+# capabilities nginx needs.
+- name: Reconcile the managed Nginx container
+  community.docker.docker_container:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_container_name }}"
+    image: "{{ docker_management_image }}"
+    state: started
+    pull: never
+    restart_policy: "{{ docker_management_restart_policy }}"
+    published_ports:
+      - "{{ docker_management_published_port }}:{{ docker_management_container_port }}"
+    networks:
+      - name: "{{ docker_management_network_name }}"
+    labels: "{{ docker_management_labels }}"
+    healthcheck: "{{ docker_management_healthcheck }}"
+    privileged: false
+    cap_drop: "{{ docker_management_cap_drop }}"
+    capabilities: "{{ docker_management_capabilities }}"
+    security_opts: "{{ docker_management_security_opts }}"
+  when: docker_management_state == 'present'
+  notify: docker workload changed
+
+# Teardown order matters: remove the consumer before its network and image.
+- name: Remove the managed container
+  community.docker.docker_container:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_container_name }}"
+    state: absent
+  when: docker_management_state == 'absent'
+
+- name: Remove the workload network
+  community.docker.docker_network:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_network_name }}"
+    state: absent
+  when: docker_management_state == 'absent'
+
+- name: Remove the pinned workload image
+  community.docker.docker_image:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_image }}"
+    state: absent
+  when:
+    - docker_management_state == 'absent'
+    - docker_management_remove_image_on_cleanup | bool
+
+- name: Apply pending Docker health checks
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the managed workload
+  ansible.builtin.include_tasks: verify.yml
+  when: docker_management_state == 'present'
+
+- name: Report the cleanup result
+  ansible.builtin.debug:
+    msg: >-
+      Removed {{ docker_management_container_name }} and
+      {{ docker_management_network_name }}{{ ', and the pinned image' if docker_management_remove_image_on_cleanup | bool else '' }}.
+      The SSH-managed Linux nodes were not changed.
+  when: docker_management_state == 'absent'

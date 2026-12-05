@@ -1,0 +1,13 @@
+---
+# Stage 8: a separate Docker-API-managed workload. This playbook does not
+# target the SSH-managed linux-node-1 / linux-node-2 inventory and does not
+# replace playbooks/site.yml.
+- name: Manage the disposable Docker workload through the Docker API
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  roles:
+    - docker_management

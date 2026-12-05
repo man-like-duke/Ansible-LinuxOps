@@ -1,0 +1,114 @@
+---
+# Read-only verification. These tasks run on the Ansible control node and use
+# the Docker API plus HTTP, not shell implementations of the desired state.
+- name: Read the workload network
+  community.docker.docker_network_info:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_network_name }}"
+  register: docker_management_network_state
+  changed_when: false
+
+- name: Read the pinned workload image
+  community.docker.docker_image_info:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_image }}"
+  register: docker_management_image_state
+  changed_when: false
+
+- name: Read the managed container and wait for health
+  community.docker.docker_container_info:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ docker_management_container_name }}"
+  register: docker_management_container_state
+  until: >-
+    docker_management_container_state.container is defined and
+    docker_management_container_state.container.State.Health is defined and
+    docker_management_container_state.container.State.Health.Status == 'healthy'
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Read the existing SSH-managed node containers
+  community.docker.docker_container_info:
+    docker_host: "{{ docker_management_host }}"
+    name: "{{ item }}"
+  loop:
+    - linux-node-1
+    - linux-node-2
+  register: docker_management_existing_nodes
+  changed_when: false
+
+- name: Assert the managed workload matches the declared state
+  ansible.builtin.assert:
+    that:
+      - docker_management_network_state.network is defined
+      - docker_management_network_state.network.Name == docker_management_network_name
+      - docker_management_network_state.network.Driver == 'bridge'
+      - docker_management_image_state.images | length > 0
+      - docker_management_container_state.container.State.Running | bool
+      - docker_management_container_state.container.State.Status == 'running'
+      - docker_management_container_state.container.State.Health.Status == 'healthy'
+      - docker_management_container_state.container.Config.Image == docker_management_image
+      - docker_management_container_state.container.HostConfig.RestartPolicy.Name == docker_management_restart_policy
+      - docker_management_container_state.container.NetworkSettings.Networks[docker_management_network_name] is defined
+      - docker_management_container_state.container.HostConfig.PortBindings | length == 1
+      - docker_management_container_state.container.NetworkSettings.Ports | length == 1
+      - docker_management_container_state.container.NetworkSettings.Ports[docker_management_internal_port] | length == 1
+      - docker_management_container_state.container.NetworkSettings.Ports[docker_management_internal_port][0].HostPort == docker_management_published_port | string
+      - docker_management_container_state.container.Config.Labels['com.ansible.managed'] == 'true'
+      - docker_management_container_state.container.Config.Labels['com.ansible.role'] == 'docker_management'
+      - docker_management_container_state.container.Config.Labels['com.ansible.stage'] == '8'
+      - docker_management_container_state.container.Config.Labels['com.ansible.workload'] == docker_management_container_name
+      - docker_management_container_state.container.HostConfig.Privileged | bool == false
+      - docker_management_container_state.container.HostConfig.Binds is none
+      - docker_management_container_state.container.HostConfig.CapDrop | sort == docker_management_cap_drop | sort
+      - docker_management_container_state.container.HostConfig.CapAdd | sort == docker_management_capabilities | sort
+      - "'no-new-privileges:true' in docker_management_container_state.container.HostConfig.SecurityOpt"
+      - docker_management_container_state.container.Mounts | length == 0
+      - docker_management_container_state.container.HostConfig.NetworkMode == docker_management_network_name
+      - docker_management_container_state.container.HostConfig.PortBindings[docker_management_internal_port][0].HostPort == docker_management_published_port | string
+    fail_msg: >-
+      The managed Docker workload does not match the declared state.
+      Re-run with enough verbosity to inspect the registered Docker data.
+
+- name: Verify the managed workload responds over HTTP
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ docker_management_published_port }}/"
+    status_code: 200
+    return_content: true
+  register: docker_management_http
+  retries: 10
+  delay: 2
+  until: docker_management_http.status == 200
+  changed_when: false
+
+- name: Assert the published page is the expected Nginx page
+  ansible.builtin.assert:
+    that:
+      - "'Welcome to nginx!' in docker_management_http.content"
+    fail_msg: "The managed container returned HTTP 200 but not the expected Nginx page."
+
+- name: Verify the existing SSH-managed nodes still respond over HTTP
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item }}/"
+    status_code: 200
+  loop:
+    - 8081
+    - 8082
+  changed_when: false
+
+- name: Assert the existing node containers were not disturbed
+  ansible.builtin.assert:
+    that:
+      - docker_management_existing_nodes.results | map(attribute='container.State.Running') | select | list | length == 2
+    fail_msg: "An existing SSH-managed node container is no longer running."
+
+- name: Report the verified workload
+  ansible.builtin.debug:
+    msg:
+      - "network: {{ docker_management_network_name }} (bridge)"
+      - "container: {{ docker_management_container_name }} ({{ docker_management_image }})"
+      - "restart policy: {{ docker_management_restart_policy }}"
+      - "health: {{ docker_management_container_state.container.State.Health.Status }}"
+      - "http: 127.0.0.1:{{ docker_management_published_port }} -> 200"
+      - "existing nodes: linux-node-1, linux-node-2 still running and serving 8081/8082"
