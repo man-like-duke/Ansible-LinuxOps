@@ -1,0 +1,32 @@
+---
+# These checks run on the Ansible control node, not on the container.
+- name: Check the health endpoint through the published port
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ lab_http_port_published }}/healthz"
+    return_content: true
+    status_code: 200
+  delegate_to: localhost
+  become: false
+  register: nginx_health
+  failed_when: nginx_health.status != 200 or (nginx_health.content | trim) != "ok"
+
+- name: Check the rendered page contains the node-specific variables
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ lab_http_port_published }}/"
+    return_content: true
+    status_code: 200
+  delegate_to: localhost
+  become: false
+  register: nginx_page
+  failed_when: >-
+    lab_site_name not in nginx_page.content or
+    inventory_hostname not in nginx_page.content or
+    lab_environment not in nginx_page.content or
+    lab_app_version not in nginx_page.content
+
+- name: Report the rendered identity
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} served "{{ lab_site_name }}"
+      ({{ lab_environment }}, v{{ lab_app_version }})
+      on 127.0.0.1:{{ lab_http_port_published }}

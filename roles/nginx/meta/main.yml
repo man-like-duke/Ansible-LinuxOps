@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: nginx
+  author: Prosper Nwoji
+  description: Nginx installation and a templated virtual host for the Linux lab
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - nginx
+    - web
+
+dependencies: []

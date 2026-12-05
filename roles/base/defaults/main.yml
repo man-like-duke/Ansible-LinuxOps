@@ -1,0 +1,17 @@
+---
+# Public knobs: safe to override from inventory, group_vars, host_vars, or play vars.
+base_packages:
+  - curl
+  - htop
+  - tree
+  - vim
+
+base_group: labteam
+base_user: labuser
+base_user_shell: /bin/bash
+
+base_dirs:
+  - /opt/lab
+  - /opt/lab/scripts
+  - /opt/lab/data
+base_dir_mode: "0750"

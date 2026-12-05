@@ -1,0 +1,8 @@
+---
+- name: Configure the Linux lab nodes
+  hosts: web
+  become: true
+  gather_facts: false
+  roles:
+    - base
+    - nginx

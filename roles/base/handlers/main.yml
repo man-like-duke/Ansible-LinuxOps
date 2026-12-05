@@ -1,0 +1,3 @@
+---
+# The base role does not change any running service, so it defines no handlers.
+[]

@@ -1,0 +1,41 @@
+---
+- name: Refresh the apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install baseline packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+
+- name: Create the lab group
+  ansible.builtin.group:
+    name: "{{ base_group }}"
+    state: present
+
+- name: Create the lab user
+  ansible.builtin.user:
+    name: "{{ base_user }}"
+    group: "{{ base_group }}"
+    shell: "{{ base_user_shell }}"
+    create_home: true
+    state: present
+
+- name: Configure passwordless sudo for the automation user
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: "{{ base_sudoers_file }}"
+    owner: root
+    group: root
+    mode: "{{ base_sudoers_mode }}"
+    validate: "{{ base_visudo }} -cf %s"
+
+- name: Create lab directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ base_user }}"
+    group: "{{ base_group }}"
+    mode: "{{ base_dir_mode }}"
+  loop: "{{ base_dirs }}"

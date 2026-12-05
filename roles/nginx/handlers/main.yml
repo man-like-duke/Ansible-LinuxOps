@@ -1,0 +1,11 @@
+---
+# Handlers run in definition order. Validation runs first; if it fails, the
+# reload handler never runs and the running Nginx keeps its old configuration.
+- name: Validate Nginx before reload
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: nginx configuration changed
+
+- name: Reload Nginx
+  ansible.builtin.command: nginx -s reload
+  listen: nginx configuration changed

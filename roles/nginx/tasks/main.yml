@@ -1,0 +1,69 @@
+---
+- name: Install Nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the site root exists
+  ansible.builtin.file:
+    path: "{{ lab_site_root }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+# Static content: changing it does not require an Nginx reload.
+- name: Deploy the custom index page
+  ansible.builtin.template:
+    src: index.html.j2
+    dest: "{{ lab_site_root }}/index.html"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+
+# Configuration: any change here must trigger validation + reload.
+- name: Deploy the site configuration
+  ansible.builtin.template:
+    src: lab-site.conf.j2
+    dest: "{{ nginx_site_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: nginx configuration changed
+
+- name: Enable the lab site
+  ansible.builtin.file:
+    src: "{{ nginx_site_config }}"
+    dest: "{{ nginx_site_link }}"
+    state: link
+  notify: nginx configuration changed
+
+- name: Disable the default site
+  ansible.builtin.file:
+    path: "{{ nginx_default_site }}"
+    state: absent
+  notify: nginx configuration changed
+
+# Validate the assembled configuration before starting or reloading anything.
+- name: Validate the assembled Nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Check whether Nginx is already running
+  ansible.builtin.command: pgrep -x nginx
+  register: nginx_running
+  changed_when: false
+  failed_when: false
+
+- name: Start Nginx if it is not running
+  ansible.builtin.command: nginx
+  when: nginx_running.rc != 0
+
+# Run pending handlers now so verification sees the reloaded configuration.
+- name: Apply pending Nginx handler changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the published site from the control node
+  ansible.builtin.include_tasks: verify.yml

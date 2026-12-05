@@ -1,0 +1,6 @@
+---
+# Public knobs: overridable per environment or host.
+lab_environment: lab
+lab_app_version: "1.0.0"
+lab_site_root: /var/www/lab
+lab_http_port: 80

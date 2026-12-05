@@ -1,0 +1,7 @@
+---
+# Internal constants. These deliberately sit above inventory variables so that
+# environment data cannot change how the role manages the automation account.
+base_sudoers_file: /etc/sudoers.d/ansible
+base_sudoers_mode: "0440"
+base_sudoers_rule: "ansible ALL=(ALL) NOPASSWD:ALL"
+base_visudo: /usr/sbin/visudo

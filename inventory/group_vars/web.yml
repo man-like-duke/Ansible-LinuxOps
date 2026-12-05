@@ -1,24 +1,4 @@
 ---
-# Variables for every host in the `web` group.
-# Kept next to the inventory so Ansible loads them automatically.
-
-baseline_packages:
-  - curl
-  - htop
-  - tree
-  - vim
-
-lab_group: labteam
-lab_user: labuser
-lab_user_shell: /bin/bash
-
-lab_dirs:
-  - /opt/lab
-  - /opt/lab/scripts
-  - /opt/lab/data
-
-# Nginx site variables (same for both nodes; node-specific values live in host_vars).
-lab_environment: lab
+# Environment-level override of the nginx role default (roles/nginx/defaults: 1.0.0).
+# Kept here to demonstrate that inventory data beats role defaults.
 lab_app_version: "1.0.1"
-lab_site_root: /var/www/lab
-lab_http_port: 80

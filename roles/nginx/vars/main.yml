@@ -1,0 +1,8 @@
+---
+# Internal paths: part of the role's contract with the operating system,
+# not user-facing knobs.
+nginx_sites_available: /etc/nginx/sites-available
+nginx_sites_enabled: /etc/nginx/sites-enabled
+nginx_site_config: "{{ nginx_sites_available }}/lab.conf"
+nginx_site_link: "{{ nginx_sites_enabled }}/lab.conf"
+nginx_default_site: "{{ nginx_sites_enabled }}/default"

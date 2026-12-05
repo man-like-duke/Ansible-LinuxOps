@@ -9,8 +9,8 @@ with no virtual machines. Built to practise real infrastructure workflows on an
 ```
 Windows 11
 ├── Docker Desktop (WSL2 backend)
-│   ├── linux-node-1   Ubuntu 24.04 + sshd + python3   :2221 -> 22
-│   └── linux-node-2   Ubuntu 24.04 + sshd + python3   :2222 -> 22
+│   ├── linux-node-1   Ubuntu 24.04 + sshd + nginx   :2221 -> 22, :8081 -> 80
+│   └── linux-node-2   Ubuntu 24.04 + sshd + nginx   :2222 -> 22, :8082 -> 80
 │
 └── WSL2 Ubuntu 26.04  (Ansible control node)
     └── SSH (key-based) -> 127.0.0.1:2221 / 127.0.0.1:2222
@@ -23,13 +23,20 @@ on the targets. The containers are managed nodes, not VMs.
 
 ```
 .
-├── ansible.cfg          # inventory/roles paths, SSH behaviour
-├── compose.yaml         # two target nodes, 256 MB / 0.5 CPU each
+├── ansible.cfg              # inventory/roles paths, SSH behaviour
+├── compose.yaml             # two target nodes, 256 MB / 0.5 CPU each
 ├── docker/
-│   ├── Dockerfile       # ubuntu:24.04 + openssh-server + python3 + sudo
-│   └── entrypoint.sh    # generates unique host keys, runs sshd in foreground
-├── inventory/hosts.yml  # group `web`, connection variables
-└── .env                 # local public key (gitignored)
+│   ├── Dockerfile           # ubuntu:24.04 + openssh-server + python3 + sudo
+│   └── entrypoint.sh        # unique host keys, sshd in foreground
+├── inventory/
+│   ├── hosts.yml            # group `web`, connection variables
+│   ├── group_vars/web.yml   # environment overrides
+│   └── host_vars/           # per-node site name, colour, published port
+├── playbooks/site.yml       # orchestration entry point
+├── roles/
+│   ├── base/                # packages, group, user, sudo, directories
+│   └── nginx/               # installation, templates, validation, reload
+└── .env                     # local public key (gitignored)
 ```
 
 ## Prerequisites
@@ -73,8 +80,8 @@ Expected: both hosts return `SUCCESS` / `"ping": "pong"`.
 
 ### Templates, validation, and handlers
 
-`playbooks/nginx.yml` installs Nginx and renders two Jinja2 templates from
-`playbooks/templates/`:
+`roles/nginx` installs Nginx and renders two Jinja2 templates from
+`roles/nginx/templates/`:
 
 - `lab-site.conf.j2` — the vhost, including the app version as a response header
 - `index.html.j2` — the visible page (hostname, environment, version)
@@ -92,6 +99,20 @@ Containers do not run systemd, so Nginx is started with `nginx` (guarded by
 `pgrep`) and reloaded with `nginx -s reload`; `systemctl` would not work. If the
 new configuration is invalid, the running Nginx keeps serving the old one.
 
+### Roles
+
+`playbooks/site.yml` applies two roles:
+
+- `base` — packages, `labteam` group, `labuser`, passwordless sudo for the
+  automation account, and the `/opt/lab` directories with owner/mode.
+- `nginx` — installation, templated vhost and page, default-site removal,
+  validation, and handler-driven reload.
+
+Each role's `defaults/` holds overridable knobs; its `vars/` holds internal
+constants (file paths, the sudoers rule) that inventory data should not
+override. HTTP verification lives in `roles/nginx/tasks/verify.yml`, runs on the
+control node, and is reached only after `meta: flush_handlers`.
+
 ## Status
 
 - [x] WSL2 control node with Ansible
@@ -99,7 +120,7 @@ new configuration is invalid, the running Nginx keeps serving the old one.
 - [x] Inventory and Ansible connectivity
 - [x] Baseline playbook and variables
 - [x] Handlers and templates
-- [ ] Roles
+- [x] Roles
 - [x] User and permission management
 - [x] Nginx deployment
 - [ ] Linux hardening
