@@ -148,20 +148,20 @@ node and is never committed.
 
 ## Stage History
 
-| Stage | Focus | Outcome |
-|---|---|---|
-| 1 | Control node | WSL2 Ubuntu environment with Ansible installed |
-| 2 | Linux target nodes | Docker-based Ubuntu 24.04 nodes with SSH |
-| 3 | Inventory and connectivity | `web` inventory, key-based SSH, successful ping |
-| 4 | Baseline configuration | Packages, group, user, sudo, directories, permissions |
-| 5 | Nginx | Installation, Jinja2 templates, validation, handlers, HTTP checks |
-| 6 | Roles | `base` and `nginx` extracted into reusable roles |
-| 7 | Linux hardening | `hardening` role added; SSH, sudo, account, and file-permission hardening |
-| 8 | Docker management | `community.docker` manages network, image, and container through the API |
-| 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` |
-| 10 | Documentation | Project README and repository presentation |
+| Stage | Focus | Outcome | Status |
+|---|---|---|---|
+| 1 | Control node | WSL2 Ubuntu environment with Ansible installed | Complete |
+| 2 | Linux target nodes | Docker-based Ubuntu 24.04 nodes with SSH | Complete |
+| 3 | Inventory and connectivity | `web` inventory, key-based SSH, successful ping | Complete |
+| 4 | Baseline configuration | Packages, group, user, sudo, directories, permissions | Complete |
+| 5 | Nginx | Installation, Jinja2 templates, validation, handlers, HTTP checks | Complete |
+| 6 | Roles | `base` and `nginx` extracted into reusable roles | Complete |
+| 7 | Linux hardening | `hardening` role added; SSH, sudo, account, and file-permission hardening | Complete |
+| 8 | Docker management | `community.docker` manages network, image, and container through the API | Complete |
+| 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` | Complete |
+| 10 | Documentation | Project README and repository presentation | Complete |
 
-Stages 1–9 are complete and validated.
+Stages 1–10 are complete and validated.
 
 ## Key Technical Design Decisions
 
