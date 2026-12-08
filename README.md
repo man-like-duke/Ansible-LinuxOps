@@ -95,7 +95,7 @@ The node Nginx configuration also exposes `/healthz`, which returns `ok`.
 
 | Technology | Version or detail | Purpose |
 |---|---|---|
-| Windows 11 Pro | 8 GB local machine | Host operating system |
+| Windows 11 Pro | Local workstation | Host operating system |
 | Docker Desktop | Docker Engine 29.2.1, API 1.53 | Linux containers and Docker Engine |
 | WSL2 Ubuntu | 26.04.1 LTS | Ansible control node |
 | Ansible | `ansible-core` 2.20.1 | Configuration management |
@@ -106,7 +106,7 @@ The node Nginx configuration also exposes `/healthz`, which returns `ok`.
 | `community.docker` | 5.0.4 | Docker API management |
 | Python Docker SDK | 7.1.0 (`python3-docker`); `requests` 2.32.5 | Docker module dependency |
 | Docker Compose | `compose.yaml` | Two-node target stack |
-| Git | One focused commit per stage | Version control and history |
+| Git | Version control | Development history |
 
 Versions are listed where they are useful for reproducing or reviewing the lab.
 The project does not pin every transitive dependency in this document.
@@ -160,7 +160,7 @@ node and is never committed.
 | 8 | Docker management | `community.docker` manages network, image, and container through the API |
 | 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` |
 | 10 | Troubleshooting | **Deferred. Not implemented and not claimed complete.** |
-| 11 | Documentation and portfolio | This README and repository presentation pass |
+| 11 | Documentation | Project README and repository presentation |
 
 Stages 1–9 are complete and validated. Stage 10 is intentionally deferred; the
 repository does not contain a Stage 10 exercise set or results.
@@ -426,8 +426,7 @@ orchestration. Ansible only compares desired and actual state when it runs.
 
 ## Limitations
 
-This section is intentionally explicit. The lab is useful precisely because its
-boundaries are clear.
+The lab is intentionally local and limited in scope.
 
 - **Local Docker Desktop environment.** The lab runs on one Windows machine and
   one Docker engine. It is not a multi-host or cloud deployment.
@@ -460,11 +459,9 @@ boundaries are clear.
   `nginx:1.31.10-alpine`; a publisher could still republish that tag.
 - **Host-key checking is disabled** for the disposable nodes, as described in
   the security section.
-- **Check mode is not a clean verification gate.** The hardening role asserts on
-  live `sshd -T` output and the Docker verification asserts on registered HTTP
-  results. In check mode those read-only tasks are skipped, so the assertions
-  fail even when the live system is correct. A normal playbook run is the
-  supported verification path.
+- **Check-mode verification is limited.** Some read-only assertions depend on
+  live command or HTTP results that are skipped under `--check`; a normal
+  idempotent playbook run is used for verification.
 - **Stage 10 troubleshooting is deferred.** No Stage 10 exercises, results, or
   claims are included.
 - **Stage 9 is controlled lab testing**, not a production chaos-engineering
@@ -583,68 +580,3 @@ ansible web -b -m ansible.builtin.script -a scripts/verify-stage7.sh
 
 This is read-only and reports the effective SSH policy, sensitive file modes,
 account posture, sudo capability, listening sockets, and Nginx status.
-
-### Check-mode caveat
-
-`ansible-playbook playbooks/site.yml --check` and
-`ansible-playbook playbooks/docker.yml --check` are safe read-only operations,
-but they are not clean pass/fail gates for this lab. In check mode, the
-read-only `command` tasks used for hardening assertions and the HTTP `uri`
-verification tasks are skipped, so later assertions lack their registered
-results. Use a normal playbook run for verification; it is idempotent when the
-system is already converged.
-
-## Interview Talking Points
-
-1. **Why WSL2 plus Docker containers?** WSL2 gives a real Linux shell for
-   Ansible while Docker keeps the two targets lightweight and reproducible on a
-   single Windows laptop. The trade-off is that containers are not full VMs.
-2. **How does Ansible connect to the targets?** It uses the `web` inventory,
-   key-based SSH as `ansible`, ports `2221` and `2222`, and sudo for privilege
-   escalation. No agent is installed on the targets.
-3. **Why are SSH and Docker API management separate?** They manage different
-   things: the Linux operating system versus Docker resources. Keeping them
-   separate avoids treating a disposable workload as an SSH-managed host and
-   makes the security boundary explicit.
-4. **How do roles improve organization?** `base`, `hardening`, `nginx`, and
-   `docker_management` each own a focused responsibility. Defaults expose safe
-   knobs; vars protect internal paths and constants; the playbook fixes the
-   order.
-5. **How do Jinja2 templates and handlers work here?** The Nginx vhost and page
-   are rendered from inventory data. Configuration changes notify handlers that
-   validate the assembled configuration before reloading Nginx.
-6. **How was SSH hardened?** A validated drop-in disables root and password
-   login, requires public keys, restricts `AllowUsers`, reduces `MaxAuthTries`,
-   tightens `LoginGraceTime` and idle settings, disables forwarding, and is
-   checked with `sshd -T`. Sudo is separated from the broad `%sudo` group.
-7. **Why were firewall, fail2ban, auditd, SELinux, and AppArmor excluded?**
-   They are host-level or systemd-dependent controls that do not behave
-   representatively in these unprivileged containers. They are documented as
-   excluded rather than pretended.
-8. **How was idempotency tested?** Repeated `site.yml` and `docker.yml` runs were
-   required to reach `changed=0`. Drift was then introduced and reconciled, and
-   the playbooks returned to `changed=0`.
-9. **How were failures introduced and recovered?** Controlled changes covered
-   file modes, valid Nginx configuration drift, process termination, a stopped
-   container, a detached Docker network, a deleted managed file, and an invalid
-   Nginx configuration. Each had a precondition, observation, reconciliation,
-   and postcondition.
-10. **Why is Ansible not a continuous process supervisor?** It has no background
-    loop. It reconciles only when invoked. Nginx and the Docker container stayed
-    down until the relevant playbook ran again.
-11. **What are the biggest limitations?** One local Docker engine, two target
-    containers, no HA, no monitoring, no TLS, no persistence, and a
-    root-equivalent Docker socket.
-12. **What would change in production or cloud?** Managed hosts or VMs, strict
-    `known_hosts`, a secrets manager, TLS, monitoring and alerting, image digest
-    pinning, backups, network policy, and a real scheduler or orchestrator where
-    appropriate.
-
-## Current Status
-
-- Stages 1–9: complete and validated.
-- Stage 10: deferred and not implemented.
-- Stage 11: documentation and portfolio presentation pass.
-- The working lab ends in the declared desired state: both SSH-managed nodes are
-  healthy, the Docker workload is healthy, and the three HTTP endpoints return
-  `200`.
