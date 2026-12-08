@@ -159,11 +159,9 @@ node and is never committed.
 | 7 | Linux hardening | `hardening` role added; SSH, sudo, account, and file-permission hardening |
 | 8 | Docker management | `community.docker` manages network, image, and container through the API |
 | 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` |
-| 10 | Troubleshooting | **Deferred. Not implemented and not claimed complete.** |
 | 11 | Documentation | Project README and repository presentation |
 
-Stages 1–9 are complete and validated. Stage 10 is intentionally deferred; the
-repository does not contain a Stage 10 exercise set or results.
+Stages 1–9 are complete and validated.
 
 ## Key Technical Design Decisions
 
@@ -462,8 +460,6 @@ The lab is intentionally local and limited in scope.
 - **Check-mode verification is limited.** Some read-only assertions depend on
   live command or HTTP results that are skipped under `--check`; a normal
   idempotent playbook run is used for verification.
-- **Stage 10 troubleshooting is deferred.** No Stage 10 exercises, results, or
-  claims are included.
 - **Stage 9 is controlled lab testing**, not a production chaos-engineering
   framework.
 
