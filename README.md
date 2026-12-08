@@ -159,7 +159,7 @@ node and is never committed.
 | 7 | Linux hardening | `hardening` role added; SSH, sudo, account, and file-permission hardening |
 | 8 | Docker management | `community.docker` manages network, image, and container through the API |
 | 9 | Idempotency and failure testing | Controlled drift/failure tests and recovery, final `changed=0` |
-| 11 | Documentation | Project README and repository presentation |
+| 10 | Documentation | Project README and repository presentation |
 
 Stages 1–9 are complete and validated.
 
